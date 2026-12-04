@@ -31,17 +31,17 @@ function CountBadge({ count }: { count: number | undefined }) {
 const iconButtonClass = "h-8 w-8 shrink-0 text-muted-foreground";
 
 /**
- * Renaming and deleting categories means migrating the transactions that use
- * them, which is not designed yet. Until it is, those actions are placeholders;
- * adding categories is real.
+ * Renaming categories means migrating the transactions that use them, which is
+ * not designed yet. Until it is, that action is a placeholder; adding and
+ * deleting (custom, unused) categories are real.
  */
 const notAvailable = () =>
   toast("Editing categories isn't available yet.", { id: "categories-wip" });
 
 /**
  * Settings → Categories: the main categories with their subcategories (built-in
- * and custom). Adding saves to `custom_categories`; edit and delete are
- * placeholders for now.
+ * and custom). Adding and deleting use `custom_categories`; editing is a
+ * placeholder for now.
  */
 type Category = CategoryEntry;
 
@@ -67,7 +67,7 @@ export default function CategoriesManager() {
   // True when adding a subcategory to `editing`.
   const [addingSub, setAddingSub] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
-  const { categories, addCategory } = useCategories();
+  const { categories, addCategory, deleteCategory, findCustomRow } = useCategories();
   const [sectionTitle, setSectionTitle] = useState(SECTIONS[0].title);
   const section = SECTIONS.find((s) => s.title === sectionTitle) ?? SECTIONS[0];
   const openAdd = () => {
@@ -138,6 +138,22 @@ export default function CategoriesManager() {
       toast.success("Category added");
     }
     setIsEditOpen(false);
+  };
+
+  const handleDelete = async () => {
+    if (!editing) return;
+    try {
+      if (editingSub) {
+        await deleteCategory(editingSub, editing.type, editing.category);
+        toast.success("Subcategory deleted");
+      } else {
+        await deleteCategory(editing.category, editing.type);
+        toast.success("Category deleted");
+      }
+      setIsEditOpen(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't delete the category");
+    }
   };
 
   const transactionCountValue = !editing
@@ -241,14 +257,18 @@ export default function CategoriesManager() {
           kind={editing ? kindOf(editing) : undefined}
           icon={editing ? getCategoryIcon(editing.category)?.displayName : undefined}
           transactionCount={transactionCountValue}
-          // Adding saves; editing is still a placeholder (see notAvailable).
+          // Adding and deleting save; editing is still a placeholder (see notAvailable).
+          // Only custom categories can be deleted: built-in ones are hardcoded.
           canDelete={
             !!editing &&
             (editingSub
-              ? transactionCountValue === 0
-              : transactionCountValue === 0 && editing.subcategories.length === 0)
+              ? transactionCountValue === 0 &&
+                !!findCustomRow(editingSub, editing.type, editing.category)
+              : transactionCountValue === 0 &&
+                editing.subcategories.length === 0 &&
+                !!findCustomRow(editing.category, editing.type))
           }
-          onDelete={notAvailable}
+          onDelete={handleDelete}
           onSubmit={handleSubmit}
           onClose={() => setIsEditOpen(false)}
         />

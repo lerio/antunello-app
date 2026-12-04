@@ -129,5 +129,43 @@ export function useFormFieldProtection(fieldId: string) {
     };
   }, [fieldId]);
 
+
+  // Also wrap `focus()` so the properties exist when an extension calls it.
+  useEffect(() => {
+    const field = document.getElementById(fieldId) as HTMLInputElement;
+    if (!field) return;
+
+    const originalFocus = field.focus;
+    field.focus = function (options?: FocusOptions) {
+      // Add defensive properties before calling focus
+      try {
+        Object.defineProperty(this, "control", {
+          value: this,
+          writable: false,
+          configurable: true,
+        });
+        Object.defineProperty(this, "form", {
+          value: this.closest("form"),
+          writable: false,
+          configurable: true,
+        });
+        Object.defineProperty(this, "ownerDocument", {
+          value: document,
+          writable: false,
+          configurable: true,
+        });
+      } catch (error) {
+        // Ignore errors
+      }
+
+      return originalFocus.call(this, options);
+    };
+
+    return () => {
+      if (field.focus === originalFocus) return;
+      field.focus = originalFocus;
+    };
+  }, [fieldId]);
+
   return fieldRef;
 }

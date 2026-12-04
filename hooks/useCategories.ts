@@ -92,7 +92,6 @@ export function useCategories() {
       const { data: userData } = await supabase.auth.getUser()
       if (!userData.user) throw new Error("User not authenticated")
 
-      const isSub = values.parent_category !== undefined
       const { error: insertError } = await supabase.from("custom_categories").insert({
         user_id: userData.user.id,
         name: values.name,
@@ -106,6 +105,39 @@ export function useCategories() {
     [mutate],
   )
 
+  /**
+   * The custom row for this main category (no `parent`) or subcategory of
+   * `parent`, matched by name and type; undefined for a built-in one.
+   */
+  const findCustomRow = useCallback(
+    (name: string, type: "income" | "expense", parent?: string) =>
+      custom.find(
+        (row) =>
+          row.name === name &&
+          row.parent_category === (parent ?? null) &&
+          // A row without a type predates migration 028; it can only match by name.
+          (row.type === null || row.type === type),
+      ),
+    [custom],
+  )
+
+  /**
+   * Delete a custom category or subcategory. Built-in ones cannot be deleted.
+   * The caller is responsible for checking it has no transactions (and, for a
+   * main category, no subcategories).
+   */
+  const deleteCategory = useCallback(
+    async (name: string, type: "income" | "expense", parent?: string) => {
+      const row = findCustomRow(name, type, parent)
+      if (!row) throw new Error(`"${name}" is a built-in category and can't be deleted.`)
+      const supabase = createClient()
+      const { error: deleteError } = await supabase.from("custom_categories").delete().eq("id", row.id)
+      if (deleteError) throw deleteError
+      await mutate()
+    },
+    [findCustomRow, mutate],
+  )
+
   return {
     categories,
     mainCategories,
@@ -114,6 +146,8 @@ export function useCategories() {
     isCategoryOfType,
     getType,
     addCategory,
+    deleteCategory,
+    findCustomRow,
     customCategories: custom,
     error,
     isLoading,

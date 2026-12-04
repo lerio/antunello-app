@@ -1,6 +1,7 @@
-import { useState, useCallback, useMemo, useRef, useEffect } from "react";
+import { useState, useCallback, useMemo, useEffect } from "react";
 import { Transaction, TitleSuggestion } from "@/types/database";
 import { useCategories } from "@/hooks/useCategories";
+import { useCategoryRecency, sortByRecency } from "@/hooks/useCategoryRecency";
 import { createClient } from "@/utils/supabase/client";
 import { parseNumber } from "@/utils/number";
 import { parentTransactionId } from "@/utils/transaction-utils";
@@ -27,6 +28,7 @@ import { TitleSuggestionInput } from "@/components/ui/title-suggestion-input";
 import { FundSelect } from "@/components/ui/fund-select";
 import { useFundCategories } from "@/hooks/useFundCategories";
 import { useFormFieldProtection } from "@/hooks/useFormFieldProtection";
+import { useStateWithRef } from "@/hooks/useStateWithRef";
 import { cn } from "@/lib/utils";
 import { getTypeButtonClass } from "@/utils/styling-utils";
 import {
@@ -197,6 +199,7 @@ export default function TransactionFormModal({
     isCategoryOfType,
     isLoading: categoriesLoading,
   } = useCategories();
+  const categoryLastUsed = useCategoryRecency();
   const { fundCategories, isLoading: fundCategoriesLoading } =
     useFundCategories();
 
@@ -366,86 +369,42 @@ export default function TransactionFormModal({
     [clearFieldError]
   );
 
-  // Protect amount field from browser extension errors
+  // Protect amount field from browser extension errors (e.g. 1Password)
   useFormFieldProtection("amount");
 
-  // Additional aggressive protection for 1Password
-  useEffect(() => {
-    const amountField = document.getElementById("amount") as HTMLInputElement;
-    if (!amountField) return;
-
-    // Add a more aggressive protection by wrapping the field in a proxy
-    const originalFocus = amountField.focus;
-    amountField.focus = function (options?: FocusOptions) {
-      // Add defensive properties before calling focus
-      try {
-        Object.defineProperty(this, "control", {
-          value: this,
-          writable: false,
-          configurable: true,
-        });
-        Object.defineProperty(this, "form", {
-          value: this.closest("form"),
-          writable: false,
-          configurable: true,
-        });
-        Object.defineProperty(this, "ownerDocument", {
-          value: document,
-          writable: false,
-          configurable: true,
-        });
-      } catch (error) {
-        // Ignore errors
-      }
-
-      return originalFocus.call(this, options);
-    };
-
-    return () => {
-      if (amountField.focus === originalFocus) return;
-      amountField.focus = originalFocus;
-    };
-  }, []);
-
-  // Validation state for tooltips
-  const [hideFromTotals, setHideFromTotals] = useState(
-    initialData?.hide_from_totals || false
-  );
-  const [splitAcrossYear, setSplitAcrossYear] = useState(
-    initialData?.split_across_year || false
-  );
-  const hideFromTotalsRef = useRef(initialData?.hide_from_totals || false);
-  const splitAcrossYearRef = useRef(initialData?.split_across_year || false);
-
-  const updateHideFromTotals = useCallback((value: boolean) => {
-    setHideFromTotals(value);
-    hideFromTotalsRef.current = value;
-  }, []);
-  const updateSplitAcrossYear = useCallback((value: boolean) => {
-    setSplitAcrossYear(value);
-    splitAcrossYearRef.current = value;
-  }, []);
+  const [hideFromTotals, updateHideFromTotals, hideFromTotalsRef] =
+    useStateWithRef(initialData?.hide_from_totals || false);
+  const [splitAcrossYear, updateSplitAcrossYear, splitAcrossYearRef] =
+    useStateWithRef(initialData?.split_across_year || false);
 
   const { currencySymbol, mainCategoryOptions, subCategoryOptions } = useMemo(
     () => ({
       currencySymbol:
         CURRENCY_OPTIONS.find((c) => c.value === selectedCurrency)?.symbol ||
         "€",
-      mainCategoryOptions: categories.filter(
-        (cat) =>
-          cat.type === transactionType && cat.category !== "Money Transfer"
+      mainCategoryOptions: sortByRecency(
+        categories.filter(
+          (cat) =>
+            cat.type === transactionType && cat.category !== "Money Transfer"
+        ),
+        categoryLastUsed,
+        (cat) => `${transactionType}|${cat.category}`
       ).map((category) => ({
         value: category.category,
         label: category.category,
         isMainCategory: true,
       })),
-      subCategoryOptions: subCategoriesFor(mainCategory, transactionType).map((category) => ({
+      subCategoryOptions: sortByRecency(
+        subCategoriesFor(mainCategory, transactionType),
+        categoryLastUsed,
+        (sub) => `${transactionType}|${mainCategory}|${sub}`
+      ).map((category) => ({
         value: category,
         label: category,
         isMainCategory: false,
       })),
     }),
-    [mainCategory, selectedCurrency, transactionType, categories, subCategoriesFor]
+    [mainCategory, selectedCurrency, transactionType, categories, subCategoriesFor, categoryLastUsed]
   );
 
   const handleSubmit = useCallback(
@@ -734,6 +693,7 @@ export default function TransactionFormModal({
                       onChange={handleCategoryChange}
                       placeholder="Category"
                       disabled={disabled}
+                      searchable
                     />
                     {/* Hidden input for form submission */}
                     <input

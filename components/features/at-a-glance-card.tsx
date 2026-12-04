@@ -5,7 +5,7 @@ import { ChevronDown, ChevronUp, type LucideProps } from "lucide-react";
 import { formatCurrency } from "@/utils/currency";
 import { CATEGORY_ICONS } from "@/utils/categories";
 import { useCustomCategories } from "@/hooks/useCategories";
-import { useMonthMovers, useMonthPace, MonthMover } from "@/hooks/useMonthPace";
+import { useMonthMovers, useMonthPace } from "@/hooks/useMonthPace";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { PrivacyBlur } from "@/components/ui/privacy-blur";
 import { Skeleton } from "@/components/ui/skeleton";

@@ -180,8 +180,8 @@ export function CategoryForm({ title: initialTitle, parentTitle, kind: initialKi
                         onClick={() => setShowDeleteConfirm(true)}
                         disabled={!canDelete}
                         title={canDelete ? undefined : parentTitle !== undefined
-                            ? "Only subcategories with no transactions can be deleted"
-                            : "Only categories with no subcategories and no transactions can be deleted"}
+                            ? "Only custom subcategories with no transactions can be deleted"
+                            : "Only custom categories with no subcategories and no transactions can be deleted"}
                         className="w-full text-sm text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:underline transition-colors py-1 focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed disabled:no-underline"
                     >
                         Delete {noun}
