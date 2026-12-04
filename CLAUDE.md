@@ -146,8 +146,6 @@ npm run update-pipe-titles:execute # Execute pipe-title updates in database
 - `/protected` — Home: "At a glance" (month pace + movers) and "Net worth" (fund total + trend)
 - `/protected/transactions` — Monthly transaction list view
 - `/protected/year` — Yearly summary aggregated by month
-- `/protected/add` — Dedicated transaction add page
-- `/protected/edit/[id]` — Edit transaction by ID
 - `/protected/search` — Search with an expandable filter panel, over real transaction rows
 - `/protected/filter` — Redirects to the search page with the filter panel open
 - `/protected/category/[category]` — Transactions filtered by main category with chart
@@ -161,7 +159,6 @@ npm run update-pipe-titles:execute # Execute pipe-title updates in database
 
 ### API Routes
 - `/api/transactions/bulk-fetch` — Bulk fetch transactions
-- `/api/pending-transactions/[id]` — Accept/reject pending bank transactions
 - `/api/enable-banking/auth` — Enable Banking OAuth authentication
 - `/api/enable-banking/callback` — Enable Banking OAuth callback
 - `/api/enable-banking/disconnect` — Disconnect Enable Banking integration
@@ -221,7 +218,6 @@ Bank-imported transactions awaiting review:
 
 ### Feature Components (`components/features/`)
 - `transaction-form-modal.tsx` — Modal form for add/edit with type selector (Expense/Income/Money Transfer), category/suggestion auto-fill, fund selection, validation tooltips, split/hide options, delete with confirmation (899 lines)
-- `transaction-form-html-design.tsx` — Alternative HTML form for dedicated add/edit pages with native controls (479 lines)
 - `transactions-table-optimized.tsx` — Optimized transactions list with date-grouped cards, daily totals, category icons, split indicators, hidden transaction dimming, gradient fade masks (321 lines)
 - `transaction-summary.tsx` — Monthly/yearly totals, category breakdown, proration for current month, split handling (1064 lines)
 - `at-a-glance-card.tsx` — Home block: month-to-date spending vs a typical month at the same point, the categories driving the gap, previous-month and last-30-days comparisons
