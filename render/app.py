@@ -86,6 +86,21 @@ def _wait_for_confirmation(tr: TradeRepublicApi, wait_seconds: float) -> bool:
     return False
 
 
+def _serialise_cookies(tr: TradeRepublicApi) -> str:
+    """The session cookies as a base64-encoded Netscape cookie file."""
+    tmp_fd, tmp_name = tempfile.mkstemp(suffix=".txt")
+    os.close(tmp_fd)
+    tmp = pathlib.Path(tmp_name)
+    try:
+        cookie_jar = MozillaCookieJar(tmp)
+        for c in tr._websession.cookies:
+            cookie_jar.set_cookie(c)
+        cookie_jar.save(ignore_discard=True)
+        return base64.b64encode(tmp.read_bytes()).decode("ascii")
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 @app.route("/auth/initiate", methods=["POST"])
 def auth_initiate():
     """Step 1: phone + PIN → initiate v2 web login, return processId."""
@@ -176,17 +191,7 @@ def auth_complete():
                 keep_session = True
                 return jsonify({"status": "pending"})
 
-        # Serialise cookies to a temp file, base64-encode for transport.
-        tmp_fd, tmp_name = tempfile.mkstemp(suffix=".txt")
-        os.close(tmp_fd)
-        tmp = pathlib.Path(tmp_name)
-        cookie_jar = MozillaCookieJar(tmp)
-        for c in tr._websession.cookies:
-            cookie_jar.set_cookie(c)
-        cookie_jar.save(ignore_discard=True)
-
-        cookies_b64 = base64.b64encode(tmp.read_bytes()).decode("ascii")
-        tmp.unlink()
+        cookies_b64 = _serialise_cookies(tr)
 
         logger.info("Auth completed — phone *%s", phone[-4:])
         return jsonify({"status": "ok", "cookies_b64": cookies_b64})
@@ -245,5 +250,4 @@ def sync():
 # ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
-    setup_logging()
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5001)))

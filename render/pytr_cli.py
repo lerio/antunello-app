@@ -316,7 +316,6 @@ def run_pytr_export(cookies_b64: str, phone: str, last_days: int) -> PytrResult:
             timeout=120,
         )
 
-        # --- Bug fix: check exit code ---
         if result.returncode != 0:
             logger.error(
                 "pytr exited with code %d. stderr:\n%s",
@@ -326,7 +325,7 @@ def run_pytr_export(cookies_b64: str, phone: str, last_days: int) -> PytrResult:
         else:
             logger.info("pytr completed successfully (rc=0)")
 
-        # --- Bug fix: always surface stderr ---
+        # Always surface stderr, whatever the exit code.
         stderr_clean = result.stderr.strip()
         if stderr_clean:
             logger.info("pytr stderr: %s", stderr_clean)

@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Optional, Set
+from typing import Any
 
 import requests
 
@@ -28,7 +28,32 @@ class SupabaseClient:
     # Dedup helpers
     # ------------------------------------------------------------------
 
-    def fetch_external_ids(self, user_id: str) -> Set[str]:
+    def _get(self, path: str, what: str) -> list[dict[str, Any]] | None:
+        """GET *path* from the REST API; None on any network or HTTP error.
+
+        *what* names the data in log messages.
+        """
+        try:
+            r = requests.get(
+                f"{self._url}/rest/v1/{path}",
+                headers=self._headers,
+                timeout=10,
+            )
+            if r.ok:
+                return r.json()
+
+            logger.warning(
+                "Failed to fetch %s: HTTP %d — %s",
+                what,
+                r.status_code,
+                r.text[:300],
+            )
+        except requests.RequestException as exc:
+            logger.error("Network error fetching %s: %s", what, exc)
+
+        return None
+
+    def fetch_external_ids(self, user_id: str) -> set[str]:
         """Return all *external_id* values from pending_transactions.
 
         Used to skip transactions that were already imported.
@@ -36,31 +61,20 @@ class SupabaseClient:
         (conservative — the caller may create duplicates rather than lose
         data).
         """
-        try:
-            r = requests.get(
-                f"{self._url}/rest/v1/pending_transactions"
-                f"?select=external_id&user_id=eq.{user_id}",
-                headers=self._headers,
-                timeout=10,
-            )
-            if r.ok:
-                ids = {e["external_id"] for e in r.json()}
-                logger.debug("Fetched %d existing external_ids for dedup", len(ids))
-                return ids
+        rows = self._get(
+            f"pending_transactions?select=external_id&user_id=eq.{user_id}",
+            "external_ids",
+        )
+        if rows is None:
+            return set()
 
-            logger.warning(
-                "Failed to fetch external_ids: HTTP %d — %s",
-                r.status_code,
-                r.text[:300],
-            )
-        except requests.RequestException as exc:
-            logger.error("Network error fetching external_ids: %s", exc)
-
-        return set()
+        ids = {e["external_id"] for e in rows}
+        logger.debug("Fetched %d existing external_ids for dedup", len(ids))
+        return ids
 
     def fetch_existing_signatures(
-        self, user_id: str, last_sync_at: Optional[str]
-    ) -> Set[str]:
+        self, user_id: str, last_sync_at: str | None
+    ) -> set[str]:
         """Return signatures of confirmed transactions for dedup.
 
         Signature format: ``"{amount:.2f}_{date[:10]}_{currency}"``
@@ -71,43 +85,29 @@ class SupabaseClient:
         if not last_sync_at:
             return set()
 
-        try:
-            r = requests.get(
-                f"{self._url}/rest/v1/transactions"
-                f"?select=amount,date,currency"
-                f"&user_id=eq.{user_id}"
-                f"&date=gte.{last_sync_at[:10]}",
-                headers=self._headers,
-                timeout=10,
-            )
-            if r.ok:
-                sigs = {
-                    f"{float(t['amount']):.2f}_{(t.get('date') or '')[:10]}_{t.get('currency', 'EUR')}"
-                    for t in r.json()
-                }
-                logger.debug(
-                    "Fetched %d existing transaction signatures for dedup",
-                    len(sigs),
-                )
-                return sigs
+        rows = self._get(
+            f"transactions?select=amount,date,currency"
+            f"&user_id=eq.{user_id}"
+            f"&date=gte.{last_sync_at[:10]}",
+            "transaction signatures",
+        )
+        if rows is None:
+            return set()
 
-            logger.warning(
-                "Failed to fetch transaction signatures: HTTP %d — %s",
-                r.status_code,
-                r.text[:300],
-            )
-        except requests.RequestException as exc:
-            logger.error(
-                "Network error fetching transaction signatures: %s", exc
-            )
-
-        return set()
+        sigs = {
+            f"{float(t['amount']):.2f}_{(t.get('date') or '')[:10]}_{t.get('currency', 'EUR')}"
+            for t in rows
+        }
+        logger.debug(
+            "Fetched %d existing transaction signatures for dedup", len(sigs)
+        )
+        return sigs
 
     # ------------------------------------------------------------------
     # Writer
     # ------------------------------------------------------------------
 
-    def insert_pending_transactions(self, rows: List[Dict[str, Any]]) -> int:
+    def insert_pending_transactions(self, rows: list[dict[str, Any]]) -> int:
         """Insert rows into *pending_transactions*.
 
         Returns the number of rows successfully inserted (0 on any error).

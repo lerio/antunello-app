@@ -6,7 +6,7 @@ data fetching and *supabase_client* for persistence.
 """
 
 import pathlib
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any
 
 from pytr_cli import load_event_enrichments, run_pytr_export
 from supabase_client import SupabaseClient
@@ -31,20 +31,20 @@ def _app_type(tr_type: str) -> str:
 
 
 def _build_row(
-    item: Dict[str, Any],
+    item: dict[str, Any],
     user_id: str,
-    fund_category_id: Optional[str],
+    fund_category_id: str | None,
     external_id: str,
     value: float,
-    bonus_info: Optional[Dict[str, Any]] = None,
-    wealth_fund_category_id: Optional[str] = None,
-) -> Dict[str, Any]:
+    bonus_info: dict[str, Any] | None = None,
+    wealth_fund_category_id: str | None = None,
+) -> dict[str, Any]:
     """Convert one pytr transaction dict into a pending_transactions row."""
     date_str = item.get("Date", "")
     title = item.get("Note", "TR Transaction")
     tr_type = (item.get("Type") or "").lower()
 
-    data: Dict[str, Any] = {
+    data: dict[str, Any] = {
         "amount": abs(value),
         "currency": "EUR",
         "date": date_str,
@@ -73,21 +73,21 @@ def _build_row(
 
 
 def _filter_and_build_rows(
-    transactions: List[Dict[str, Any]],
+    transactions: list[dict[str, Any]],
     user_id: str,
-    external_ids: Set[str],
-    existing_sigs: Set[str],
-    fund_category_id: Optional[str],
-    enrichments: Optional[Dict[Tuple[str, str, float], Dict[str, Any]]] = None,
-    wealth_fund_category_id: Optional[str] = None,
-) -> List[Dict[str, Any]]:
+    external_ids: set[str],
+    existing_sigs: set[str],
+    fund_category_id: str | None,
+    enrichments: dict[tuple[str, str, float], dict[str, Any]] | None = None,
+    wealth_fund_category_id: str | None = None,
+) -> list[dict[str, Any]]:
     """Dedup and map raw pytr transactions to pending_transactions rows.
 
     Bonus handling: aggregate saveback/round-up executions are skipped (they
     double-count once per-card bonus transactions are generated at accept
     time), and card transactions carry their saveback/round-up amounts.
     """
-    rows: List[Dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
     skip_zero = 0
     skip_external = 0
     skip_sig = 0
@@ -155,6 +155,25 @@ def _filter_and_build_rows(
 # ---------------------------------------------------------------------------
 
 
+def _response(
+    status: str,
+    transactions_count: int,
+    imported: int,
+    cookies_b64: str | None,
+    message: str | None = None,
+) -> dict[str, Any]:
+    """The result dict returned by *run_sync*."""
+    result: dict[str, Any] = {
+        "status": status,
+        "transactions_count": transactions_count,
+        "imported": imported,
+        "cookies_b64": cookies_b64,
+    }
+    if message is not None:
+        result["message"] = message
+    return result
+
+
 def run_sync(
     *,
     cookies_b64: str,
@@ -163,11 +182,11 @@ def run_sync(
     user_id: str,
     account_id: str,
     phone: str,
-    last_sync_at: Optional[str],
-    fund_category_id: Optional[str],
+    last_sync_at: str | None,
+    fund_category_id: str | None,
     last_days: int,
-    wealth_fund_category_id: Optional[str] = None,
-) -> Dict[str, Any]:
+    wealth_fund_category_id: str | None = None,
+) -> dict[str, Any]:
     """Orchestrate a full Trade Republic sync.
 
     Args:
@@ -199,13 +218,9 @@ def run_sync(
         pytr_result = run_pytr_export(cookies_b64, phone, last_days)
     except Exception as exc:
         logger.error("pytr execution raised: %s", exc)
-        return {
-            "status": "error",
-            "message": f"pytr execution failed: {exc}",
-            "transactions_count": 0,
-            "imported": 0,
-            "cookies_b64": None,
-        }
+        return _response(
+            "error", 0, 0, None, message=f"pytr execution failed: {exc}"
+        )
 
     transactions = pytr_result.transactions
     logger.info(
@@ -219,24 +234,19 @@ def run_sync(
             user_id,
             account_id,
         )
-        return {
-            "status": "error",
-            "message": (
+        return _response(
+            "error",
+            len(transactions),
+            0,
+            pytr_result.updated_cookies_b64,
+            message=(
                 "auth_required: Trade Republic session expired. "
                 "Please re-authenticate in Settings."
             ),
-            "transactions_count": len(transactions),
-            "imported": 0,
-            "cookies_b64": pytr_result.updated_cookies_b64,
-        }
+        )
 
     if not transactions:
-        return {
-            "status": "ok",
-            "transactions_count": 0,
-            "imported": 0,
-            "cookies_b64": pytr_result.updated_cookies_b64,
-        }
+        return _response("ok", 0, 0, pytr_result.updated_cookies_b64)
 
     # ---- Step 2: load timeline enrichment data ----
     # pytr writes its event database (with per-card saveback/round-up details)
@@ -263,17 +273,14 @@ def run_sync(
         imported = db.insert_pending_transactions(rows)
     except ValueError as exc:
         logger.error("Supabase configuration error: %s", exc)
-        return {
-            "status": "error",
-            "message": str(exc),
-            "transactions_count": len(transactions),
-            "imported": 0,
-            "cookies_b64": pytr_result.updated_cookies_b64,
-        }
+        return _response(
+            "error",
+            len(transactions),
+            0,
+            pytr_result.updated_cookies_b64,
+            message=str(exc),
+        )
 
-    return {
-        "status": "ok",
-        "transactions_count": len(transactions),
-        "imported": imported,
-        "cookies_b64": pytr_result.updated_cookies_b64,
-    }
+    return _response(
+        "ok", len(transactions), imported, pytr_result.updated_cookies_b64
+    )
