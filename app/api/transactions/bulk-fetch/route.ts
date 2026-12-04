@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
 import { getErrorMessage, jsonError, requireUserId } from '@/app/api/_lib/route-utils';
+import { settingsOf } from '@/utils/bank-integrations';
 import { syncTradeRepublicAccount } from '@/utils/trade-republic/sync-service';
 
 export const maxDuration = 60; // Vercel Hobby max
@@ -42,8 +43,7 @@ export async function POST(_request: NextRequest) {
 
         // 2. Bulk fetch runs for every connected account that has a fund linked
         const enabledConfigs = configs.filter(config => {
-            const settings = config.settings as any || {};
-            return !!settings.fund_category_id;
+            return !!settingsOf(config).fund_category_id;
         });
 
         if (enabledConfigs.length === 0) {
@@ -83,7 +83,7 @@ export async function POST(_request: NextRequest) {
             results
         });
 
-    } catch (error: any) {
+    } catch (error) {
         console.error('Bulk fetch error:', error);
         return jsonError(getErrorMessage(error), 500);
     }

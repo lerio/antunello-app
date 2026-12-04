@@ -4,12 +4,81 @@ import { Transaction } from '@/types/database'
 import { convertToEUR } from '@/utils/currency-conversion'
 import { transactionCache } from '@/utils/simple-cache'
 import { createYearKey } from '@/utils/year-fetcher'
+import { createMonthKey } from '@/utils/transaction-fetcher'
 import { sortTransactionsByDateInPlace } from '@/utils/transaction-utils'
 import { getCurrencyFractionDigits } from '@/utils/currency-amount-input'
 import {
   getRoundedOptionalSplitAmountForMonth,
   getRoundedSplitAmountForMonth,
 } from '@/utils/split-transactions'
+
+const getMonthKey = (date: string) => {
+  const d = new Date(date)
+  return createMonthKey(d.getFullYear(), d.getMonth() + 1)
+}
+
+const getYearKey = (date: string) => createYearKey(new Date(date).getFullYear())
+
+const getTransactionKey = (id: string) => `transaction-${id}`
+
+// Helper to convert currency to EUR
+async function convertAndUpdateCurrency(amount: number, currency: string, date: string): Promise<Partial<Transaction>> {
+  if (currency === 'EUR') {
+    return { eur_amount: amount, exchange_rate: 1, rate_date: date.split('T')[0] }
+  }
+  const conversionResult = await convertToEUR(amount, currency, date.split('T')[0])
+  if (conversionResult) {
+    return {
+      eur_amount: conversionResult.eurAmount,
+      exchange_rate: conversionResult.exchangeRate,
+      rate_date: conversionResult.rateDate
+    }
+  }
+  return {}
+}
+
+const withSplitDisplayIfNeeded = (transaction: Transaction): Transaction => {
+  if (!transaction.split_across_year) {
+    return {
+      ...transaction,
+      split_display_amount: undefined,
+      split_display_eur_amount: undefined,
+    }
+  }
+
+  const transactionDate = new Date(transaction.date)
+  const transactionMonth = Number.isNaN(transactionDate.getTime()) ? 1 : transactionDate.getMonth() + 1
+  const amountFractionDigits = getCurrencyFractionDigits(transaction.currency)
+
+  return {
+    ...transaction,
+    split_display_amount: getRoundedSplitAmountForMonth(transaction.amount, transactionMonth, transactionMonth, amountFractionDigits),
+    split_display_eur_amount: getRoundedOptionalSplitAmountForMonth(transaction.eur_amount, transactionMonth, transactionMonth, 2),
+  }
+}
+
+// Helper to calculate optimistic EUR amount for updates
+async function calculateOptimisticEurAmount(transaction: Transaction, updates: Partial<Transaction>): Promise<number | undefined> {
+  const newCurrency = updates.currency || transaction.currency
+  const newAmount = updates.amount ?? transaction.amount
+  const newDate = updates.date || transaction.date
+
+  if (newCurrency === 'EUR') {
+    return newAmount
+  }
+
+  if (!['amount', 'currency', 'date'].some(key => key in updates)) {
+    // No relevant changes, keep existing EUR amount
+    return updates.eur_amount ?? transaction.eur_amount
+  }
+
+  try {
+    const conversionResult = await convertToEUR(newAmount, newCurrency, newDate.split('T')[0])
+    return conversionResult?.eurAmount
+  } catch {
+    return undefined
+  }
+}
 
 /**
  * Hook providing create, update, and delete mutations for transactions.
@@ -31,18 +100,6 @@ export function useTransactionMutations() {
   const { mutate } = useSWRConfig()
   const supabase = createClient()
 
-  const getMonthKey = (date: string) => {
-    const d = new Date(date)
-    return `transactions-${d.getFullYear()}-${d.getMonth() + 1}`
-  }
-
-  const getYearKey = (date: string) => {
-    const d = new Date(date)
-    return createYearKey(d.getFullYear())
-  }
-
-  const getTransactionKey = (id: string) => `transaction-${id}`
-
   // Helper function to update both SWR cache and simple cache (both month and year)
   const updateBothCaches = (monthKey: string, updateFn: (transactions: Transaction[]) => Transaction[]) => {
     // Update SWR cache - handle undefined case
@@ -63,6 +120,13 @@ export function useTransactionMutations() {
     mutate(yearKey, undefined, true)
     // Remove from simple cache
     transactionCache.delete(yearKey)
+  }
+
+  // With rolling split windows, a split transaction also shows in the next year
+  const invalidateNextYearCache = (date: string) => {
+    const nextYear = new Date(date)
+    nextYear.setFullYear(nextYear.getFullYear() + 1)
+    invalidateYearCache(nextYear.toISOString())
   }
 
   // Helper function to invalidate split-source caches when transactions change
@@ -90,42 +154,6 @@ export function useTransactionMutations() {
       true
     )
     mutate('month-movers', undefined, true)
-  }
-
-  // Helper to convert currency to EUR
-  const convertAndUpdateCurrency = async (amount: number, currency: string, date: string): Promise<Partial<Transaction>> => {
-    if (currency === 'EUR') {
-      return { eur_amount: amount, exchange_rate: 1, rate_date: date.split('T')[0] }
-    }
-    const conversionResult = await convertToEUR(amount, currency, date.split('T')[0])
-    if (conversionResult) {
-      return {
-        eur_amount: conversionResult.eurAmount,
-        exchange_rate: conversionResult.exchangeRate,
-        rate_date: conversionResult.rateDate
-      }
-    }
-    return {}
-  }
-
-  const withSplitDisplayIfNeeded = (transaction: Transaction): Transaction => {
-    if (!transaction.split_across_year) {
-      return {
-        ...transaction,
-        split_display_amount: undefined,
-        split_display_eur_amount: undefined,
-      }
-    }
-
-    const transactionDate = new Date(transaction.date)
-    const transactionMonth = Number.isNaN(transactionDate.getTime()) ? 1 : transactionDate.getMonth() + 1
-    const amountFractionDigits = getCurrencyFractionDigits(transaction.currency)
-
-    return {
-      ...transaction,
-      split_display_amount: getRoundedSplitAmountForMonth(transaction.amount, transactionMonth, transactionMonth, amountFractionDigits),
-      split_display_eur_amount: getRoundedOptionalSplitAmountForMonth(transaction.eur_amount, transactionMonth, transactionMonth, 2),
-    }
   }
 
   /**
@@ -177,7 +205,6 @@ export function useTransactionMutations() {
         split_across_year: data.split_across_year || false
       }
 
-
       const { data: newTransaction, error } = await supabase
         .from('transactions')
         .insert([transactionData])
@@ -185,7 +212,6 @@ export function useTransactionMutations() {
         .single()
 
       if (error) throw error
-
 
       const persistedDisplayTransaction = withSplitDisplayIfNeeded(newTransaction)
 
@@ -198,12 +224,7 @@ export function useTransactionMutations() {
 
       // Invalidate standard caches
       invalidateAfterMutation(data.date)
-      // With rolling split windows, also invalidate the next year
-      if (data.split_across_year) {
-        const nextYear = new Date(data.date)
-        nextYear.setFullYear(nextYear.getFullYear() + 1)
-        invalidateYearCache(nextYear.toISOString())
-      }
+      if (data.split_across_year) invalidateNextYearCache(data.date)
       // Invalidate split-source caches
       invalidateSplitSources()
 
@@ -214,29 +235,6 @@ export function useTransactionMutations() {
         return transactions.filter(t => t.id !== optimisticTransaction.id)
       })
       throw error
-    }
-  }
-
-  // Helper to calculate optimistic EUR amount for updates
-  const calculateOptimisticEurAmount = async (transaction: Transaction, updates: Partial<Transaction>): Promise<number | undefined> => {
-    const newCurrency = updates.currency || transaction.currency
-    const newAmount = updates.amount ?? transaction.amount
-    const newDate = updates.date || transaction.date
-
-    if (newCurrency === 'EUR') {
-      return newAmount
-    }
-
-    if (!['amount', 'currency', 'date'].some(key => key in updates)) {
-      // No relevant changes, keep existing EUR amount
-      return updates.eur_amount ?? transaction.eur_amount
-    }
-
-    try {
-      const conversionResult = await convertToEUR(newAmount, newCurrency, newDate.split('T')[0])
-      return conversionResult?.eurAmount
-    } catch {
-      return undefined
     }
   }
 
@@ -285,16 +283,12 @@ export function useTransactionMutations() {
     const currencyToUse = data.currency ?? original.currency
     const dateToUse = data.date ?? original.date
 
-    if (needsConversion) {
-      const conversion = await convertAndUpdateCurrency(amountToUse, currencyToUse, dateToUse)
-      return {
-        ...data,
-        ...conversion,
-        fund_category_id: data.fund_category_id
-      }
-    }
+    const conversion = needsConversion
+      ? await convertAndUpdateCurrency(amountToUse, currencyToUse, dateToUse)
+      : {}
     return {
       ...data,
+      ...conversion,
       fund_category_id: data.fund_category_id
     }
   }
@@ -307,25 +301,17 @@ export function useTransactionMutations() {
     mutate(getTransactionKey(id), updatedTxn, false)
     invalidateAfterMutation(oldDate)
     if (newDate && newDate !== oldDate) invalidateYearCache(newDate)
-    // With rolling split windows, also invalidate the year after the updated date
-    if (updatedTxn.split_across_year) {
-      const effectiveDate = newDate || oldDate
-      const nextYear = new Date(effectiveDate)
-      nextYear.setFullYear(nextYear.getFullYear() + 1)
-      invalidateYearCache(nextYear.toISOString())
-    }
+    if (updatedTxn.split_across_year) invalidateNextYearCache(newDate || oldDate)
     invalidateSplitSources()
   }
 
   // Helper: rollback caches on error
   const rollbackOptimisticUpdate = (oldMonthKey: string, newMonthKey: string, id: string, original: Transaction) => {
     if (oldMonthKey === newMonthKey) {
-      const txnToRestore = original
-      updateBothCaches(oldMonthKey, (transactions: Transaction[] = []) => transactions.map(t => (t.id === id ? txnToRestore : t)))
+      updateBothCaches(oldMonthKey, (transactions: Transaction[] = []) => transactions.map(t => (t.id === id ? original : t)))
     } else {
       updateBothCaches(newMonthKey, (transactions: Transaction[] = []) => transactions.filter(t => t.id !== id))
-      const txnToRestore = original
-      updateBothCaches(oldMonthKey, (transactions: Transaction[] = []) => sortTransactionsByDateInPlace([...transactions, txnToRestore]))
+      updateBothCaches(oldMonthKey, (transactions: Transaction[] = []) => sortTransactionsByDateInPlace([...transactions, original]))
     }
   }
 
@@ -362,8 +348,7 @@ export function useTransactionMutations() {
       resolvedTransaction = dbTransaction
     }
 
-    // resolvedTransaction is guaranteed defined here (guard clause above returns
-    // early if both cache and DB miss). Use a non-null assertion for TypeScript.
+    // Defined here: the guard above returned if both the cache and the DB missed.
     const originalTransaction = resolvedTransaction!
 
     // Bonus transactions (TR saveback/round-up) are system-generated and
@@ -388,7 +373,6 @@ export function useTransactionMutations() {
     try {
       const updateData = await buildUpdateData(data, originalTransaction)
 
-
       const { data: persisted, error } = await supabase
         .from('transactions')
         .update(updateData)
@@ -398,10 +382,8 @@ export function useTransactionMutations() {
 
       if (error) throw error
 
-
-      const targetMonthKey = oldMonthKey === newMonthKey ? oldMonthKey : newMonthKey
       const persistedDisplay = withSplitDisplayIfNeeded(persisted)
-      finalizeUpdate(targetMonthKey, id, persistedDisplay, oldDate, data.date)
+      finalizeUpdate(newMonthKey, id, persistedDisplay, oldDate, data.date)
       return persistedDisplay
     } catch (error) {
       rollbackOptimisticUpdate(oldMonthKey, newMonthKey, id, originalTransaction)
@@ -453,12 +435,7 @@ export function useTransactionMutations() {
 
       // Invalidate standard caches
       invalidateAfterMutation(transaction.date)
-      // With rolling split windows, also invalidate the next year
-      if (transaction.split_across_year) {
-        const nextYear = new Date(transaction.date)
-        nextYear.setFullYear(nextYear.getFullYear() + 1)
-        invalidateYearCache(nextYear.toISOString())
-      }
+      if (transaction.split_across_year) invalidateNextYearCache(transaction.date)
       // Invalidate split-source caches
       invalidateSplitSources()
 

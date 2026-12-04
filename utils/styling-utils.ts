@@ -58,26 +58,6 @@ export function getTypeButtonClass(
   );
 }
 
-// Standard input styles
-/**
- * Base and color Tailwind CSS class configurations for input fields.
- */
-const inputStyles = {
-  base: "block w-full rounded-lg shadow-sm focus:outline-none text-base h-12 px-4",
-  colors: "border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100",
-  disabled: "opacity-50 cursor-not-allowed",
-} as const;
-
-/**
- * Returns the combined Tailwind CSS class string for a form input field.
- *
- * @param isDisabled - Whether the input should appear disabled (default: false)
- * @returns A combined CSS class string
- */
-export function getInputClass(isDisabled: boolean = false): string {
-  return cn(inputStyles.base, inputStyles.colors, isDisabled && inputStyles.disabled);
-}
-
 // Standard select styles
 /**
  * Base and color Tailwind CSS class configurations for select dropdowns.

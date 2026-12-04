@@ -7,6 +7,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
 import * as jose from 'jose';
+import { settingsOf } from '@/utils/bank-integrations';
+
 
 /**
  * Generate a signed JWT for the Enable Banking API.
@@ -102,7 +104,7 @@ export async function GET(request: NextRequest) {
             // Priority: 1) exact account_id match, 2) identification_hash overlap,
             // 3) IBAN match. This handles re-authorisation where the account UID
             // changes but the underlying bank account is the same.
-            let existingConfig: { id: string; settings: any } | null = null;
+            let existingConfig: { id: string; settings: unknown } | null = null;
 
             // 1) Exact match by account_id (UID)
             const { data: byUid } = await supabase
@@ -126,7 +128,7 @@ export async function GET(request: NextRequest) {
                     .eq('provider', 'enable_banking');
 
                 const matchingConfig = allConfigs?.find((cfg) => {
-                    const storedHashes: string[] = (cfg.settings as any)?.identification_hashes || [];
+                    const storedHashes = settingsOf(cfg).identification_hashes || [];
                     return storedHashes.some((h) => acc.identification_hashes!.includes(h));
                 });
 
@@ -155,7 +157,7 @@ export async function GET(request: NextRequest) {
                     .eq('provider', 'enable_banking');
 
                 const matchingConfig = allConfigs?.find((cfg) => {
-                    const settings = (cfg.settings as any) || {};
+                    const settings = settingsOf(cfg);
                     return settings.iban === acc.account_id?.iban
                         && (!settings.currency || settings.currency === acc.account_id?.currency);
                 });
@@ -177,7 +179,7 @@ export async function GET(request: NextRequest) {
                     .eq('provider', 'enable_banking');
 
                 const matchingConfig = allConfigs?.find((cfg) => {
-                    const s = (cfg.settings as any) || {};
+                    const s = settingsOf(cfg);
                     return s.bank_name === stateBankName
                         && s.auth_status === 'session_expired';
                 });
@@ -188,7 +190,7 @@ export async function GET(request: NextRequest) {
             }
 
             const mergedSettings = {
-                ...(existingConfig?.settings as any || {}),
+                ...(existingConfig ? settingsOf(existingConfig) : {}),
                 session_id: sessionData.session_id,
                 iban: acc.account_id?.iban,
                 currency: acc.account_id?.currency,
@@ -238,7 +240,7 @@ export async function GET(request: NextRequest) {
         // 4. Redirect Success
         return NextResponse.redirect(settingsUrl);
 
-    } catch (e: any) {
+    } catch (e) {
         console.error('Callback Exception:', e);
         return NextResponse.redirect(errorUrl);
     }

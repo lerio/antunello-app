@@ -32,10 +32,7 @@ export function MobileNavigation() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
-  // Hide mobile navigation on add/edit transaction pages
-  if (!pathname?.startsWith("/protected") ||
-    pathname?.startsWith("/protected/add") ||
-    pathname?.startsWith("/protected/edit")) {
+  if (!pathname?.startsWith("/protected")) {
     return null;
   }
 

@@ -193,10 +193,8 @@ export async function batchMapCSVToTransactions(
   });
 
   // Batch convert currencies
-  console.log('Starting currency conversion for', basicTransactions.length, 'transactions');
   const conversionInputs = basicTransactions.map(t => t.conversion);
   const conversionResults = await batchConvertToEUR(conversionInputs, 5, 1000); // Smaller batches, longer delays
-  console.log('Currency conversion complete, results:', conversionResults.length);
 
   // Combine basic data with conversion results
   for (let i = 0; i < basicTransactions.length; i++) {

@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
 import * as jose from 'jose';
+import { getErrorMessage } from '@/app/api/_lib/route-utils';
 
 /**
  * Start the Enable Banking authorisation for a given bank.
@@ -75,13 +76,13 @@ export async function GET(request: NextRequest) {
         const aspspsData = await aspspRes.json();
         if (!aspspRes.ok) throw new Error('Failed to fetch ASPSPs');
 
-        const aspsps = aspspsData.aspsps || [];
-        const bankAspsp = aspsps.find((a: any) => a.name.toLowerCase().includes(targetBank.toLowerCase()));
+        const aspsps: { name: string }[] = aspspsData.aspsps || [];
+        const bankAspsp = aspsps.find((a) => a.name.toLowerCase().includes(targetBank.toLowerCase()));
 
         if (!bankAspsp) {
             return NextResponse.json({
                 error: `Bank '${targetBank}' not found in '${targetCountry}'.`,
-                available_banks: aspsps.map((a: any) => a.name)
+                available_banks: aspsps.map((a) => a.name)
             }, { status: 404 });
         }
 
@@ -118,7 +119,7 @@ export async function GET(request: NextRequest) {
         // 6. Redirect User
         return NextResponse.redirect(authData.url);
 
-    } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+    } catch (error) {
+        return NextResponse.json({ error: getErrorMessage(error) }, { status: 500 });
     }
 }

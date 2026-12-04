@@ -14,15 +14,14 @@ import { Transaction } from '@/types/database'
 interface CacheEntry {
   data: Transaction[]
   timestamp: number
-  accessCount: number
   lastAccessed: number
 }
 
-// LRU cache for transactions with 10 month limit
+// LRU cache for transactions, bounded to MAX_ENTRIES
 class TransactionCache {
   private readonly cache = new Map<string, CacheEntry>()
   private readonly MAX_ENTRIES = 10
-  private readonly TTL = 60 * 60 * 1000 // 1 hour (much longer than before)
+  private readonly TTL = 60 * 60 * 1000 // 1 hour
 
   /**
    * Stores a value in the cache under the given key.
@@ -45,7 +44,6 @@ class TransactionCache {
     this.cache.set(key, {
       data,
       timestamp: now,
-      accessCount: 1,
       lastAccessed: now
     })
   }
@@ -53,7 +51,7 @@ class TransactionCache {
   /**
    * Retrieves a value from the cache by key.
    * Returns null if the key is not found or the entry has expired.
-   * Updates access statistics for LRU tracking on every read.
+   * Refreshes the entry's last-access time for LRU tracking on every read.
    *
    * @param key - The cache key to look up
    * @returns The cached transaction array, or null if not found or expired
@@ -70,8 +68,6 @@ class TransactionCache {
       return null
     }
 
-    // Update access statistics for LRU
-    entry.accessCount++
     entry.lastAccessed = Date.now()
 
     return entry.data
@@ -166,7 +162,7 @@ class TransactionCache {
    * @param year - The year of the month to clear
    * @param month - The month number (1-12) to clear
    */
-  clearMonth(year: number, month: number) {
+  private clearMonth(year: number, month: number) {
     const key = `transactions-${year}-${month}`
     this.cache.delete(key)
   }
@@ -176,7 +172,7 @@ class TransactionCache {
    *
    * @param year - The year to clear
    */
-  clearYear(year: number) {
+  private clearYear(year: number) {
     const key = `year-transactions-${year}`
     this.cache.delete(key)
   }
@@ -206,20 +202,6 @@ class TransactionCache {
     }
     if (nextDate.getFullYear() !== year) {
       this.clearYear(nextDate.getFullYear())
-    }
-  }
-
-  // Debug method to see cache status
-  /**
-   * Returns a debug snapshot of the cache's current state.
-   *
-   * @returns An object with cache size, max size, and list of current keys
-   */
-  getStatus() {
-    return {
-      size: this.cache.size,
-      maxSize: this.MAX_ENTRIES,
-      entries: Array.from(this.cache.keys())
     }
   }
 }

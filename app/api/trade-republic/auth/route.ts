@@ -96,9 +96,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           const creds = await getStoredCredentials(supabase, userId, accountId);
           phone = creds.phone;
           pin = creds.pin;
-        } catch (e: any) {
-          const status = e.message.includes('not found') ? 404 : 400;
-          return NextResponse.json({ error: e.message }, { status });
+        } catch (e) {
+          const message = getErrorMessage(e);
+          const status = message.includes('not found') ? 404 : 400;
+          return NextResponse.json({ error: message }, { status });
         }
       }
 
@@ -139,9 +140,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           pin = creds.pin;
           existingSettings = creds.existingSettings;
           configId = creds.configId;
-        } catch (e: any) {
-          const status = e.message.includes('not found') ? 404 : 400;
-          return NextResponse.json({ error: e.message }, { status });
+        } catch (e) {
+          const message = getErrorMessage(e);
+          const status = message.includes('not found') ? 404 : 400;
+          return NextResponse.json({ error: message }, { status });
         }
       }
 

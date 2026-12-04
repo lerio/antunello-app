@@ -7,17 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
 import { getErrorMessage, jsonError, requireUserId } from '@/app/api/_lib/route-utils';
-
-/**
- * Normalise a bank name value for fuzzy matching.
- *
- * @param value - The raw value to normalise.
- * @returns The lower-cased, trimmed string, or an empty string if the value
- *          is not a string.
- */
-function normalizeBankName(value: unknown) {
-    return typeof value === 'string' ? value.trim().toLowerCase() : '';
-}
+import { normalizeBankName, settingsOf } from '@/utils/bank-integrations';
 
 /**
  * Delete one or more integration configs for the authenticated user.
@@ -72,7 +62,7 @@ export async function DELETE(request: NextRequest) {
             const requestedBank = normalizeBankName(bank_name);
             matchingIds = (configs ?? [])
                 .filter((config) => {
-                    const settings = (config.settings as any) || {};
+                    const settings = settingsOf(config);
                     const storedBank = normalizeBankName(settings.bank_name);
 
                     if (storedBank) {
@@ -104,7 +94,7 @@ export async function DELETE(request: NextRequest) {
 
         return NextResponse.json({ success: true, deleted: deletedConfigs.length });
 
-    } catch (error: any) {
+    } catch (error) {
         return jsonError(getErrorMessage(error), 500);
     }
 }

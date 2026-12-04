@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Plus, ArrowUp, Search, RefreshCw } from "lucide-react";
 import { useTransactionsOptimized } from "@/hooks/useTransactionsOptimized";
@@ -49,6 +49,10 @@ import TransactionFormModal from "@/components/features/transaction-form-modal";
 import { usePendingTransactions } from "@/hooks/usePendingTransactions";
 import { PendingTransactionsButton } from "@/components/features/pending-transactions-button";
 import { cn } from "@/lib/utils";
+import { useScrollToTop } from "@/hooks/useScrollToTop";
+import { useViewOriginalTransaction } from "@/hooks/useViewOriginalTransaction";
+import { useBulkFetchTransactions } from "@/hooks/useBulkFetchTransactions";
+import { errorMessage } from "@/utils/bank-integrations";
 
 export default function ProtectedPage() {
   const router = useRouter();
@@ -75,7 +79,7 @@ export default function ProtectedPage() {
     setCurrentDate(initialDate);
   }, [initialDate]);
 
-  const [showScrollTop, setShowScrollTop] = useState(false);
+  const { showScrollTop, scrollToTop } = useScrollToTop();
 
   const {
     showAddModal,
@@ -88,20 +92,11 @@ export default function ProtectedPage() {
     isEditModalOpen,
   } = useModalState();
 
-  // Key to force Modal remount when switching from split child to original
-  const [editModalKey, setEditModalKey] = useState(0);
-  const pendingOriginalRef = useRef<Transaction | null>(null);
-
-  // When the edit modal closes with a pending original transaction, reopen it
-  // with a fresh key to avoid the 300ms close-animation race condition.
-  useEffect(() => {
-    if (!isEditModalOpen && pendingOriginalRef.current) {
-      const tx = pendingOriginalRef.current;
-      pendingOriginalRef.current = null;
-      setEditModalKey((k) => k + 1);
-      openEditModal(tx);
-    }
-  }, [isEditModalOpen, openEditModal]);
+  const { editModalKey, handleViewOriginal } = useViewOriginalTransaction({
+    isEditModalOpen,
+    openEditModal,
+    closeEditModal,
+  });
 
   // Pending transaction modal state
   const {
@@ -115,6 +110,7 @@ export default function ProtectedPage() {
   // Fetch pending transactions
   const { data: pendingTransactions, mutate: mutatePending } =
     usePendingTransactions();
+  const fetchTransactions = useBulkFetchTransactions(mutatePending);
 
   const { transactions, isLoading, error, mutate } = useTransactionsOptimized(
     currentDate.getFullYear(),
@@ -196,31 +192,6 @@ export default function ProtectedPage() {
     },
     disabled: hasOpenModal, // Disable when modals are open
   });
-
-  // Handle scroll to show/hide scroll-to-top button
-  useEffect(() => {
-    const handleScroll = () => {
-      const win = globalThis as unknown as Window;
-      setShowScrollTop(typeof win.scrollY === "number" && win.scrollY > 300);
-    };
-
-    if (typeof globalThis.addEventListener === "function") {
-      globalThis.addEventListener("scroll", handleScroll as EventListener);
-      return () =>
-        globalThis.removeEventListener("scroll", handleScroll as EventListener);
-    }
-    return undefined;
-  }, []);
-
-  const scrollToTop = useCallback(() => {
-    const win = globalThis as unknown as Window;
-    if (typeof win.scrollTo === "function") {
-      win.scrollTo({
-        top: 0,
-        behavior: "smooth",
-      });
-    }
-  }, []);
 
   const handleSearchClick = useCallback(() => {
     const year = currentDate.getFullYear();
@@ -305,14 +276,14 @@ export default function ProtectedPage() {
         if (bonusRows.length > 0) {
           try {
             await addBonusTransactions(bonusRows);
-          } catch (bonusError: any) {
+          } catch (bonusError) {
             // Compensate: remove the just-created card row so re-accepting
             // the still-pending transaction does not duplicate it.
             await deleteTransaction(persistedCard).catch((compensationError) =>
               console.error("Bonus compensation failed:", compensationError),
             );
             throw new Error(
-              `Transaction added but bonus creation failed: ${bonusError.message} — please delete the card transaction and re-accept.`,
+              `Transaction added but bonus creation failed: ${errorMessage(bonusError)} — please delete the card transaction and re-accept.`,
             );
           }
         }
@@ -331,8 +302,8 @@ export default function ProtectedPage() {
         // Move to next or close
         toast.success("Transaction added!");
         nextTransaction();
-      } catch (error: any) {
-        toast.error(`Failed to add transaction: ${error.message}`);
+      } catch (error) {
+        toast.error(`Failed to add transaction: ${errorMessage(error)}`);
       }
     },
     [
@@ -363,8 +334,8 @@ export default function ProtectedPage() {
       await mutatePending();
       toast("Skipped");
       nextTransaction();
-    } catch (error: any) {
-      toast.error(`Failed to skip: ${error.message}`);
+    } catch (error) {
+      toast.error(`Failed to skip: ${errorMessage(error)}`);
     }
   }, [currentTransaction, nextTransaction, supabase, mutatePending]);
 
@@ -434,22 +405,6 @@ export default function ProtectedPage() {
     [deleteTransaction, closeEditModal, recordLocalMutation],
   );
 
-  const handleViewOriginal = useCallback(
-    async (sourceId: string) => {
-      const { data } = await supabase
-        .from("transactions")
-        .select("*")
-        .eq("id", sourceId)
-        .single();
-
-      if (!data) return;
-
-      pendingOriginalRef.current = data as Transaction;
-      closeEditModal();
-    },
-    [closeEditModal, supabase],
-  );
-
   /* REMOVED: history.pushState manual handling */
   const handleMonthSelect = useCallback(
     (year: number, month: number) => {
@@ -490,57 +445,7 @@ export default function ProtectedPage() {
           <div className="flex items-center gap-2">
             <button
               className={toolbarIconButtonClass}
-              onClick={async () => {
-                const toastId = toast.loading("Fetching transactions...");
-                try {
-                  const res = await fetch("/api/transactions/bulk-fetch", {
-                    method: "POST",
-                  });
-                  const data = await res.json();
-
-                  if (!res.ok) throw new Error(data.error || "Fetch failed");
-
-                  if (data.results && data.results.length > 0) {
-                    const totalNew = data.results.reduce(
-                      (acc: number, r: any) => acc + (r.new_pending || 0),
-                      0,
-                    );
-                    if (totalNew > 0) {
-                      toast.success(`Found ${totalNew} new transactions!`, {
-                        id: toastId,
-                      });
-                      mutatePending();
-                    } else {
-                      // The count separates "the bank returned nothing" from
-                      // "everything it returned was already imported".
-                      const totalFetched = data.results.reduce(
-                        (acc: number, r: any) => acc + (r.fetched || 0),
-                        0,
-                      );
-                      toast.success(
-                        `Fetch complete. No new transactions (${totalFetched} fetched from the bank).`,
-                        { id: toastId },
-                      );
-                    }
-
-                    // Show per-account errors.
-                    const errors = data.results.filter((r: any) => r.error);
-                    for (const r of errors) {
-                      const name = r.bank_name || r.account || 'Unknown';
-                      const msg = r.error.includes('429') || r.error.includes('RATE_LIMIT')
-                        ? `${name}: daily API limit reached. Try again tomorrow.`
-                        : `${name}: ${r.error}`;
-                      toast.error(msg, { duration: 6000 });
-                    }
-                  } else {
-                    toast.success(data.message || "Fetch complete", {
-                      id: toastId,
-                    });
-                  }
-                } catch (e: any) {
-                  toast.error(`Fetch error: ${e.message}`, { id: toastId });
-                }
-              }}
+              onClick={fetchTransactions}
               aria-label="Fetch transactions"
             >
               <RefreshCw size={20} />

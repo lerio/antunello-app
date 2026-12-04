@@ -78,7 +78,6 @@ async function validateAndPrepareTransactions(
   userId: string,
   result: ImportResult
 ): Promise<TransactionInput[]> {
-  console.log('Starting validation...');
 
   const validTransactions: TransactionInput[] = [];
 
@@ -89,7 +88,6 @@ async function validateAndPrepareTransactions(
     if (validationErrors.length > 0) {
       result.errors.push(`Row ${i + 1}: ${validationErrors.join(', ')}`);
       result.skipped++;
-      console.log(`Validation failed for row ${i + 1}:`, validationErrors);
     } else {
       validTransactions.push({
         ...transaction,
@@ -98,7 +96,6 @@ async function validateAndPrepareTransactions(
     }
   }
 
-  console.log('Validation complete. Valid transactions:', validTransactions.length, 'Skipped:', result.skipped);
   return validTransactions;
 }
 
@@ -124,8 +121,6 @@ async function importBatchWithRetry(
   let success = false;
   let imported = 0;
 
-  console.log(`Importing batch ${batchNumber}, size:`, batch.length);
-  console.log('Sample transaction from batch:', batch[0]);
 
   while (retryCount <= maxRetries && !success) {
     try {
@@ -137,7 +132,6 @@ async function importBatchWithRetry(
         throw error;
       }
 
-      console.log(`Batch ${batchNumber} success, imported:`, batch.length);
       imported = batch.length;
       success = true;
     } catch (error: any) {
@@ -146,7 +140,6 @@ async function importBatchWithRetry(
 
       if (retryCount <= maxRetries) {
         const delay = Math.min(1000 * Math.pow(2, retryCount - 1), 5000);
-        console.log(`Retrying batch ${batchNumber} in ${delay}ms...`);
         await new Promise(resolve => setTimeout(resolve, delay));
       } else {
         console.error(`Batch ${batchNumber} failed after ${maxRetries} retries`);
@@ -174,7 +167,6 @@ async function importBatchWithRetry(
 export async function importTransactions(
   transactions: TransactionInput[]
 ): Promise<ImportResult> {
-  console.log('Import function started with', transactions.length, 'transactions');
 
   const supabase = createClient();
 
@@ -183,7 +175,6 @@ export async function importTransactions(
     throw new Error('User not authenticated');
   }
 
-  console.log('User authenticated:', user.id);
 
   const result: ImportResult = {
     success: false,
@@ -197,7 +188,6 @@ export async function importTransactions(
 
   if (validTransactions.length === 0) {
     result.errors.push('No valid transactions to import');
-    console.log('No valid transactions to import');
     return result;
   }
 
@@ -205,7 +195,6 @@ export async function importTransactions(
   const batchSize = 100;
   let totalImported = 0;
 
-  console.log('Starting database import in batches...');
 
   for (let i = 0; i < validTransactions.length; i += batchSize) {
     const batch = validTransactions.slice(i, i + batchSize);
@@ -218,7 +207,6 @@ export async function importTransactions(
   result.imported = totalImported
   result.success = totalImported > 0
 
-  console.log('Import complete. Total imported:', totalImported);
 
   return result
 }

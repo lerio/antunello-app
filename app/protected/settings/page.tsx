@@ -1,16 +1,9 @@
 "use client";
 
 import { PageContainer } from "@/components/layout/page-container";
-import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
-import {
-  Lock,
-  RefreshCw,
-  ChevronDown,
-  Plug,
-  Unplug,
-} from "lucide-react";
+import { Lock } from "lucide-react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useEffect, Suspense, useState } from "react";
 import { createClient } from "@/utils/supabase/client";
@@ -20,18 +13,16 @@ import { useFundCategories } from "@/hooks/useFundCategories";
 import { cn } from "@/lib/utils";
 import CategoriesManager from "@/components/features/categories-manager";
 import FundCategoriesManager from "@/components/features/fund-categories-manager";
-import { getSelectClass } from "@/utils/styling-utils";
-
-function normalizeBankName(value: unknown) {
-  return typeof value === "string" ? value.trim().toLowerCase() : "";
-}
-
-function bankNamesMatch(storedBankName: unknown, bankName: string) {
-  const stored = normalizeBankName(storedBankName);
-  const expected = normalizeBankName(bankName);
-
-  return stored === expected || stored.includes(expected);
-}
+import { BankCard, type MappingField } from "@/components/features/bank-card";
+import { TradeRepublicAuthForm } from "@/components/features/trade-republic-auth-form";
+import { useTradeRepublicAuth } from "@/hooks/useTradeRepublicAuth";
+import {
+  BANKS,
+  TRADE_REPUBLIC,
+  accountBelongsToBank,
+  errorMessage,
+  type SyncResult,
+} from "@/utils/bank-integrations";
 
 const SETTINGS_TABS = [
   { value: "integrations", label: "Integrations" },
@@ -44,19 +35,6 @@ function SettingsContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const { mutate: globalMutate } = useSWRConfig();
-
-  // Trade Republic auth form state
-  const [trState, setTrState] = useState({
-    isOpen: false,
-    step: 1 as 1 | 2,
-    phone: "",
-    pin: "",
-    processId: "",
-    code: "",
-    isLoading: false,
-    reauthAccountId: "",
-    needsAuthenticator: false,
-  });
 
   // Fetch integration configs including 'settings' to get bank name/IBAN
   const { data: connectedAccounts, mutate } = useSWR(
@@ -74,6 +52,9 @@ function SettingsContent() {
       return data || [];
     },
   );
+
+  const { trState, setTrState, openLogin, handleStep1, handleStep2, handleReauth } =
+    useTradeRepublicAuth(mutate);
 
   // Show toast based on URL params
   useEffect(() => {
@@ -93,18 +74,8 @@ function SettingsContent() {
   const { fundCategories, isLoading: isFundsLoading } = useFundCategories();
 
   const handleConnect = (bank: string, country: string) => {
-    if (bank === "Trade Republic") {
-      setTrState({
-        isOpen: true,
-        step: 1,
-        phone: "",
-        pin: "",
-        processId: "",
-        code: "",
-        isLoading: false,
-        reauthAccountId: "",
-        needsAuthenticator: false,
-      });
+    if (bank === TRADE_REPUBLIC) {
+      openLogin();
       return;
     }
     window.location.href = `/api/enable-banking/auth?bank=${encodeURIComponent(bank)}&country=${country}`;
@@ -154,7 +125,7 @@ function SettingsContent() {
 
   const handleMappingChange = async (
     accountId: string,
-    field: "fund_category_id" | "wealth_fund_category_id",
+    field: MappingField,
     fundId: string,
   ) => {
     const toastId = toast.loading("Updating mapping...");
@@ -177,37 +148,6 @@ function SettingsContent() {
     }
   };
 
-  // Shared fund-mapping select markup (cash fund and TR wealth fund).
-  const renderFundSelect = (
-    label: string,
-    value: string,
-    onChange: (fundId: string) => void,
-  ) => (
-    <div className="flex flex-col gap-1 w-full">
-      <label className="text-xs text-muted-foreground font-medium">
-        {label}
-      </label>
-      <div className="relative">
-      <select
-        className={cn(getSelectClass(isFundsLoading), "w-full appearance-none pr-10")}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        disabled={isFundsLoading}
-      >
-        <option value="">No mapping</option>
-        {fundCategories
-          .filter((f) => f.is_active)
-          .map((fund) => (
-            <option key={fund.id} value={fund.id}>
-              {fund.name} ({fund.currency})
-            </option>
-          ))}
-      </select>
-      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-      </div>
-    </div>
-  );
-
   const handleFetch = async (accountId: string) => {
     const toastId = toast.loading("Fetching transactions...");
     try {
@@ -217,9 +157,9 @@ function SettingsContent() {
       if (!res.ok) throw new Error(data.error || "Failed to fetch");
 
       // Check for errors in results.
-      const results = data.results || [];
-      const errors = results.filter((r: any) => r.error);
-      const newFound = results.some((r: any) => r.new_pending > 0);
+      const results: SyncResult[] = data.results || [];
+      const errors = results.filter((r) => r.error);
+      const newFound = results.some((r) => (r.new_pending ?? 0) > 0);
 
       if (errors.length > 0) {
         const msg = errors[0].error || '';
@@ -231,7 +171,7 @@ function SettingsContent() {
         mutate();
       } else if (newFound) {
         const totalNew = results.reduce(
-          (acc: number, r: any) => acc + (r.new_pending || 0),
+          (acc, r) => acc + (r.new_pending || 0),
           0,
         );
         toast.success(`Sync complete! ${totalNew} new transaction(s) found.`, {
@@ -260,299 +200,11 @@ function SettingsContent() {
         });
         mutate();
       }
-    } catch (e: any) {
-      toast.error(`Error: ${e.message}`, { id: toastId });
+    } catch (e) {
+      toast.error(`Error: ${errorMessage(e)}`, { id: toastId });
       mutate();
     }
   };
-
-  // ---- Trade Republic auth handlers ----
-
-  const handleTRAuthStep1 = async () => {
-    const phone = trState.phone.trim();
-    const pin = trState.pin.trim();
-    if (!phone || !pin) {
-      toast.error("Please enter your phone number and PIN.");
-      return;
-    }
-    setTrState((prev) => ({ ...prev, isLoading: true }));
-    try {
-      const res = await fetch("/api/trade-republic/auth", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ step: 1, phoneNumber: phone, pin }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Login failed");
-      setTrState((prev) => ({
-        ...prev,
-        processId: data.processId,
-        needsAuthenticator: !!data.needsAuthenticator,
-        step: 2,
-      }));
-      toast.success("Push notification sent. Check your Trade Republic app.");
-    } catch (e: any) {
-      toast.error(`Error: ${e.message}`);
-    } finally {
-      setTrState((prev) => ({ ...prev, isLoading: false }));
-    }
-  };
-
-  const handleTRAuthStep2 = async () => {
-    const code = trState.code.trim();
-    if (!code) {
-      toast.error("Please enter the verification code.");
-      return;
-    }
-    setTrState((prev) => ({ ...prev, isLoading: true }));
-    const isReauth = !!trState.reauthAccountId;
-    try {
-      const body = isReauth
-        ? {
-            step: "reauth_complete",
-            accountId: trState.reauthAccountId,
-            processId: trState.processId,
-            code,
-          }
-        : {
-            step: 2,
-            phoneNumber: trState.phone.trim(),
-            pin: trState.pin.trim(),
-            processId: trState.processId,
-            code,
-          };
-
-      const res = await fetch("/api/trade-republic/auth", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Verification failed");
-      toast.success(
-        isReauth
-          ? "Session renewed successfully!"
-          : "Trade Republic connected successfully!",
-      );
-      await mutate();
-      setTrState({
-        isOpen: false,
-        step: 1,
-        phone: "",
-        pin: "",
-        processId: "",
-        code: "",
-        isLoading: false,
-        reauthAccountId: "",
-        needsAuthenticator: false,
-      });
-    } catch (e: any) {
-      toast.error(`Error: ${e.message}`);
-    } finally {
-      setTrState((prev) => ({ ...prev, isLoading: false }));
-    }
-  };
-
-  const handleReauth = async (accountId: string) => {
-    setTrState((prev) => ({
-      ...prev,
-      reauthAccountId: accountId,
-      isOpen: true,
-      step: 2, // skip phone/PIN entry
-      processId: "", // don't poll a processId left over from a previous attempt
-      code: "",
-      isLoading: true,
-    }));
-    try {
-      const res = await fetch("/api/trade-republic/auth", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ step: "reauth_initiate", accountId }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Re-auth failed");
-      setTrState((prev) => ({
-        ...prev,
-        processId: data.processId,
-        needsAuthenticator: !!data.needsAuthenticator,
-      }));
-      toast.success("Push notification sent. Check your Trade Republic app.");
-    } catch (e: any) {
-      toast.error(`Error: ${e.message}`);
-      setTrState((prev) => ({
-        ...prev,
-        isOpen: false,
-        reauthAccountId: "",
-      }));
-    } finally {
-      setTrState((prev) => ({ ...prev, isLoading: false }));
-    }
-  };
-
-  // v2 login without authenticator 2FA: poll until the user confirms in
-  // the Trade Republic app.
-  useEffect(() => {
-    const {
-      isOpen,
-      step,
-      needsAuthenticator,
-      processId,
-      reauthAccountId,
-      phone,
-      pin,
-    } = trState;
-    if (!isOpen || step !== 2 || needsAuthenticator || !processId) {
-      return;
-    }
-
-    let cancelled = false;
-    let inFlight = false;
-    let timer: ReturnType<typeof setTimeout>;
-
-    const poll = async () => {
-      if (cancelled || inFlight) return;
-      inFlight = true;
-      setTrState((prev) => ({ ...prev, isLoading: true }));
-
-      const body = reauthAccountId
-        ? { step: "reauth_complete", accountId: reauthAccountId, processId }
-        : { step: 2, phoneNumber: phone.trim(), pin: pin.trim(), processId };
-
-      const finish = async () => {
-        toast.success(
-          reauthAccountId
-            ? "Session renewed successfully!"
-            : "Trade Republic connected successfully!",
-        );
-        await mutate();
-        setTrState({
-          isOpen: false,
-          step: 1,
-          phone: "",
-          pin: "",
-          processId: "",
-          code: "",
-          isLoading: false,
-          reauthAccountId: "",
-          needsAuthenticator: false,
-        });
-      };
-
-      // Confirming the login means leaving the browser for the Trade
-      // Republic app, where iOS suspends this page and Safari drops the
-      // in-flight request. The renewal can still complete server-side, so
-      // check the stored config before reporting a failure.
-      const sessionWasStored = async () => {
-        const accounts = await mutate();
-        return (accounts || []).some(
-          (a) =>
-            a.provider === "trade_republic" &&
-            (!reauthAccountId || a.account_id === reauthAccountId) &&
-            ((a.settings as any) || {}).auth_status === "authenticated",
-        );
-      };
-
-      try {
-        let res: Response;
-        try {
-          res = await fetch("/api/trade-republic/auth", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          });
-        } catch {
-          // Transport failure, not a rejected login: the process is still
-          // pending server-side. Safari reuses a dead pooled connection
-          // after the page was suspended and does not retry it, so poll
-          // again instead of surfacing "Load failed" to the user.
-          timer = setTimeout(poll, 4000);
-          return;
-        }
-
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Verification failed");
-        if (data.pending) {
-          timer = setTimeout(poll, 4000);
-          return;
-        }
-        await finish();
-      } catch (e: any) {
-        // The request failed, but the renewal may still have completed
-        // server-side — e.g. the confirming poll consumed the login process
-        // while this tab was suspended and its response was lost. Only
-        // report a failure once the stored config says nothing was renewed.
-        if (await sessionWasStored()) {
-          await finish();
-          return;
-        }
-        toast.error(`Error: ${e.message}`);
-        setTrState((prev) => ({ ...prev, isOpen: false, reauthAccountId: "" }));
-      } finally {
-        inFlight = false;
-        if (!cancelled) setTrState((prev) => ({ ...prev, isLoading: false }));
-      }
-    };
-
-    poll();
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
-  }, [
-    trState.isOpen,
-    trState.step,
-    trState.needsAuthenticator,
-    trState.processId,
-    trState.reauthAccountId,
-    trState.phone,
-    trState.pin,
-    mutate,
-  ]);
-
-  const isConnected = (bankName: string) => {
-    return connectedAccounts?.some((acc) => {
-      const settings = (acc.settings as any) || {};
-      if (bankNamesMatch(settings.bank_name, bankName)) return true;
-      // Fallback: Check if Bunq and no bank name (legacy existing connection)
-      if (
-        bankName === "Bunq" &&
-        !settings.bank_name &&
-        acc.provider === "enable_banking"
-      )
-        return true;
-      // Trade Republic connections are identified by provider.
-      if (bankName === "Trade Republic" && acc.provider === "trade_republic")
-        return true;
-      return false;
-    });
-  };
-
-  const banks = [
-    {
-      name: "Bunq",
-      country: "NL",
-    },
-    {
-      name: "Revolut",
-      country: "IT",
-    },
-    {
-      name: "DKB",
-      country: "DE",
-    },
-    {
-      name: "PayPal",
-      country: "IT",
-    },
-    {
-      name: "Wise",
-      country: "IT",
-    },
-    {
-      name: "Trade Republic",
-      country: "DE",
-    },
-  ];
 
   return (
     <div>
@@ -591,284 +243,32 @@ function SettingsContent() {
           <>
           <div className="flex flex-col gap-4 sm:gap-6">
               <div className="grid gap-4 sm:gap-6">
-                {banks.map((bank) => {
-                  const connected = isConnected(bank.name);
-                  const showSessionExpired =
-                    connected &&
-                    connectedAccounts?.some((a) => {
-                      const s = (a.settings || {}) as any;
-                      if (
-                        bank.name === "Trade Republic" &&
-                        a.provider === "trade_republic"
-                      )
-                        return s.auth_status === "session_expired";
-                      if (bankNamesMatch(s.bank_name, bank.name))
-                        return s.auth_status === "session_expired";
-                      if (
-                        bank.name === "Bunq" &&
-                        !s.bank_name &&
-                        a.provider === "enable_banking"
-                      )
-                        return s.auth_status === "session_expired";
-                      return false;
-                    });
-                  const bankAccounts =
-                    connectedAccounts?.filter((acc) => {
-                      const settings = (acc.settings as any) || {};
-                      if (bank.name === "Trade Republic") {
-                        return acc.provider === "trade_republic";
-                      }
-                      if (
-                        bank.name === "Bunq" &&
-                        !settings.bank_name &&
-                        acc.provider === "enable_banking"
-                      )
-                        return true;
-                      return bankNamesMatch(settings.bank_name, bank.name);
-                    }) ?? [];
-                  return (
-                    <Card key={bank.name}>
-                      <div className="flex min-h-8 items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="m-0 text-lg font-semibold">{bank.name}</h3>
-                          {connected && (
-                            <>
-                              <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full">
-                                Connected
-                              </span>
-                              {showSessionExpired && (
-                                <span className="text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full">
-                                  Session expired
-                                </span>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      </div>
-                      {connected ? (
-                          <div className="flex shrink-0 items-center gap-2">
-                            {showSessionExpired &&
-                              (bank.name === "Trade Republic" ? (
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  className="text-amber-600 border-amber-300 hover:bg-amber-50 dark:border-amber-700 dark:text-amber-400 dark:hover:bg-amber-900/20"
-                                  onClick={() => {
-                                    const trConfig = connectedAccounts?.find(
-                                      (a) => a.provider === "trade_republic",
-                                    );
-                                    handleReauth(trConfig?.account_id || "");
-                                  }}
-                                >
-                                  Re-authenticate
-                                </Button>
-                              ) : (
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  className="text-amber-600 border-amber-300 hover:bg-amber-50 dark:border-amber-700 dark:text-amber-400 dark:hover:bg-amber-900/20"
-                                  onClick={() =>
-                                    handleConnect(bank.name, bank.country)
-                                  }
-                                >
-                                  Re-authenticate
-                                </Button>
-                              ))}
-                            {bankAccounts.map((acc) => (
-                              <Button
-                                key={acc.id}
-                                variant="ghost"
-                                size="icon"
-                                title="Fetch transactions now"
-                                className="h-8 w-8 text-muted-foreground hover:text-primary"
-                                onClick={() => handleFetch(acc.account_id)}
-                              >
-                                <RefreshCw className="h-4 w-4" />
-                                <span className="sr-only">
-                                  Fetch {bank.name} transactions now
-                                </span>
-                              </Button>
-                            ))}
-                            <Button
-                              onClick={() => {
-                                if (bank.name === "Trade Republic") {
-                                  const trConfig = connectedAccounts?.find(
-                                    (a) => a.provider === "trade_republic",
-                                  );
-                                  handleDisconnect({
-                                    accountId: trConfig?.account_id,
-                                    label: "Trade Republic account",
-                                    provider: "trade_republic",
-                                  });
-                                } else {
-                                  handleDisconnect({
-                                    bankName: bank.name,
-                                    label: `all ${bank.name} accounts`,
-                                  });
-                                }
-                              }}
-                              variant="ghost"
-                              size="icon"
-                              title={`Disconnect ${bank.name}`}
-                              className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                            >
-                              <Unplug className="h-4 w-4" />
-                              <span className="sr-only">Disconnect {bank.name}</span>
-                            </Button>
-                          </div>
-                      ) : (
-                        <Button
-                          onClick={() => handleConnect(bank.name, bank.country)}
-                          variant="ghost"
-                          size="icon"
-                          title={`Connect ${bank.name}`}
-                          className="h-8 w-8 shrink-0 text-muted-foreground hover:text-primary"
-                        >
-                          <Plug className="h-4 w-4" />
-                          <span className="sr-only">Connect {bank.name}</span>
-                        </Button>
-                      )}
-                      </div>
-                          {/* Connected Account Details - stacked below header */}
-                          {connected && (
-                          <div className="mt-4 space-y-3">
-                          {bankAccounts.map((acc) => {
-                              const settings = (acc.settings as any) || {};
-                              return (
-                                <div
-                                  key={acc.id}
-                                  className="animate-in fade-in slide-in-from-top-2 duration-200"
-                                >
-                                  <div className="space-y-4">
-                                    {/* Actions */}
-                                    <div className="space-y-3">
-                                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                        {renderFundSelect(
-                                          "Link to Fund",
-                                          settings.fund_category_id || "",
-                                          (fundId) =>
-                                            handleMappingChange(
-                                              acc.account_id,
-                                              "fund_category_id",
-                                              fundId,
-                                            ),
-                                        )}
-
-                                        {acc.provider === "trade_republic" &&
-                                          renderFundSelect(
-                                            "Saveback / Round-up Fund",
-                                            settings.wealth_fund_category_id || "",
-                                            (fundId) =>
-                                              handleMappingChange(
-                                                acc.account_id,
-                                                "wealth_fund_category_id",
-                                                fundId,
-                                              ),
-                                          )}
-                                      </div>
-                                    </div>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                          )}
-                    </Card>
-                  );
-                })}
+                {BANKS.map((bank) => (
+                  <BankCard
+                    key={bank.name}
+                    bank={bank}
+                    accounts={
+                      connectedAccounts?.filter((acc) =>
+                        accountBelongsToBank(acc, bank.name),
+                      ) ?? []
+                    }
+                    fundCategories={fundCategories}
+                    isFundsLoading={isFundsLoading}
+                    onConnect={handleConnect}
+                    onReauth={handleReauth}
+                    onDisconnect={handleDisconnect}
+                    onFetch={handleFetch}
+                    onMappingChange={handleMappingChange}
+                  />
+                ))}
               </div>
 
-              {/* Trade Republic auth form */}
-              {trState.isOpen && (
-                <div className="border rounded-lg p-4 bg-blue-50/50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800">
-                  <div className="flex items-center justify-between mb-3">
-                    <h4 className="font-semibold text-sm">
-                      {trState.reauthAccountId
-                        ? "Trade Republic — Renew Session"
-                        : trState.step === 1
-                          ? "Trade Republic — Login"
-                          : "Trade Republic — Verify"}
-                    </h4>
-                    <button
-                      onClick={() => {
-                        setTrState((prev) => ({
-                          ...prev,
-                          isOpen: false,
-                          reauthAccountId: "",
-                        }));
-                      }}
-                      className="text-xs text-gray-500 hover:text-gray-700"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                  {trState.step === 1 ? (
-                    <div className="space-y-3">
-                      <input
-                        type="tel"
-                        placeholder="Phone (+39...)"
-                        value={trState.phone}
-                        onChange={(e) => setTrState((prev) => ({ ...prev, phone: e.target.value }))}
-                        className="w-full rounded-md border px-3 py-2 text-sm dark:bg-gray-800"
-                        disabled={trState.isLoading}
-                      />
-                      <input
-                        type="password"
-                        maxLength={4}
-                        placeholder="PIN (4 digits)"
-                        value={trState.pin}
-                        onChange={(e) => setTrState((prev) => ({ ...prev, pin: e.target.value.replace(/[^0-9]/g, "") }))}
-                        className="w-full rounded-md border px-3 py-2 text-sm dark:bg-gray-800"
-                        disabled={trState.isLoading}
-                      />
-                      <Button onClick={handleTRAuthStep1} disabled={trState.isLoading} size="sm" className="w-full">
-                        {trState.isLoading ? "Logging in..." : "Login"}
-                      </Button>
-                    </div>
-                  ) : trState.needsAuthenticator ? (
-                    <div className="space-y-3">
-                      <p className="text-xs text-gray-500">
-                        {trState.reauthAccountId
-                          ? "Enter the code from your authenticator app to renew your session."
-                          : "Enter the code from your authenticator app."}
-                      </p>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={6}
-                        placeholder="Authenticator code"
-                        value={trState.code}
-                        onChange={(e) => setTrState((prev) => ({ ...prev, code: e.target.value.replace(/[^0-9]/g, "") }))}
-                        className="w-full rounded-md border px-3 py-2 text-sm dark:bg-gray-800"
-                        disabled={trState.isLoading}
-                      />
-                      <Button onClick={handleTRAuthStep2} disabled={trState.isLoading} size="sm" className="w-full">
-                        {trState.isLoading
-                          ? "Verifying..."
-                          : trState.reauthAccountId
-                            ? "Renew Session"
-                            : "Verify & Connect"}
-                      </Button>
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      <p className="text-xs text-gray-500">
-                        Confirm the login in your Trade Republic app. Waiting for confirmation...
-                      </p>
-                      <Button
-                        onClick={() => setTrState((prev) => ({ ...prev, isOpen: false, reauthAccountId: "" }))}
-                        variant="outline"
-                        size="sm"
-                        className="w-full"
-                        disabled={trState.isLoading}
-                      >
-                        Cancel
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              )}
+              <TradeRepublicAuthForm
+                trState={trState}
+                setTrState={setTrState}
+                onLogin={handleStep1}
+                onVerify={handleStep2}
+              />
           </div>
 
           <div className="bg-white dark:bg-gray-800 text-card-foreground rounded-2xl border shadow-sm p-4 sm:p-6 overflow-hidden">

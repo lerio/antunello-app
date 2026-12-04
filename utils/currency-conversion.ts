@@ -28,6 +28,14 @@ interface CurrencyConversionResult {
   isMissing: boolean;
 }
 
+/** An amount to convert, with the date whose rate applies. */
+interface ConversionInput {
+  amount: number;
+  currency: string;
+  date: string;
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
  * Parse and validate exchange rate from API response.
@@ -36,7 +44,10 @@ interface CurrencyConversionResult {
  * @param targetCurrency - The target currency code to extract the rate for
  * @returns An object with the rate and missing flag, or null if the rate is not found
  */
-async function parseExchangeRateResponse(data: any, targetCurrency: string): Promise<{ rate: number; isMissing: boolean } | null> {
+function parseExchangeRateResponse(
+  data: { rates?: Record<string, number> },
+  targetCurrency: string
+): { rate: number; isMissing: boolean } | null {
   if (data.rates?.[targetCurrency]) {
     return {
       rate: data.rates[targetCurrency],
@@ -54,7 +65,6 @@ async function parseExchangeRateResponse(data: any, targetCurrency: string): Pro
  * @param attempt - Current attempt number (1-based)
  * @param retries - Total number of retries configured
  * @param targetCurrency - The target currency being looked up
- * @param date - The date for which the rate was requested
  * @returns The fallback rate if on the last attempt and a fallback exists,
  *          undefined to signal that retrying should continue, or null if no fallback found
  */
@@ -68,8 +78,7 @@ async function handleRetryFailure(attempt: number, retries: number, targetCurren
   }
 
   // Wait before retry (exponential backoff)
-  const delay = Math.pow(2, attempt) * 1000;
-  await new Promise(resolve => setTimeout(resolve, delay));
+  await sleep(Math.pow(2, attempt) * 1000);
   return undefined; // Signal to continue retrying
 }
 
@@ -85,7 +94,7 @@ async function handleRetryFailure(attempt: number, retries: number, targetCurren
  * @param retries - Number of retry attempts on failure (default: 3)
  * @returns The exchange rate with a missing flag, or null if completely unavailable
  */
-export async function fetchExchangeRateFromAPI(
+async function fetchExchangeRateFromAPI(
   date: string,
   targetCurrency: string,
   retries: number = 3
@@ -102,8 +111,8 @@ export async function fetchExchangeRateFromAPI(
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
       }
 
-      const data: any = await response.json();
-      const result = await parseExchangeRateResponse(data, targetCurrency);
+      const data = await response.json();
+      const result = parseExchangeRateResponse(data, targetCurrency);
 
       if (result) {
         return result;
@@ -130,7 +139,7 @@ export async function fetchExchangeRateFromAPI(
  * @param targetCurrency - The target currency code to look up
  * @returns The most recent ExchangeRate record, or null if none found
  */
-export async function getFallbackExchangeRate(targetCurrency: string): Promise<ExchangeRate | null> {
+async function getFallbackExchangeRate(targetCurrency: string): Promise<ExchangeRate | null> {
   const supabase = createClient();
 
   const { data, error } = await supabase
@@ -159,7 +168,7 @@ export async function getFallbackExchangeRate(targetCurrency: string): Promise<E
  * @param isMissing - Whether this rate is a fallback/missing marker (default: false)
  * @returns The stored ExchangeRate record, or null on error
  */
-export async function storeExchangeRate(
+async function storeExchangeRate(
   date: string,
   targetCurrency: string,
   rate: number,
@@ -204,7 +213,7 @@ export async function storeExchangeRate(
  * @param targetCurrency - The target currency code (e.g. "USD")
  * @returns A CurrencyConversionResult with rate and metadata, or null on complete failure
  */
-export async function getExchangeRate(
+async function getExchangeRate(
   date: string,
   targetCurrency: string
 ): Promise<CurrencyConversionResult | null> {
@@ -255,6 +264,16 @@ export async function getExchangeRate(
   };
 }
 
+/** `amount` converted to EUR at the given rate. */
+function applyRate(amount: number, rate: CurrencyConversionResult): CurrencyConversionResult {
+  return {
+    eurAmount: Number((amount / rate.exchangeRate).toFixed(2)),
+    exchangeRate: rate.exchangeRate,
+    rateDate: rate.rateDate,
+    isMissing: rate.isMissing
+  };
+}
+
 /**
  * Convert an amount in a given currency to EUR.
  *
@@ -288,12 +307,7 @@ export async function convertToEUR(
     return null;
   }
 
-  return {
-    eurAmount: Number((amount / conversionResult.exchangeRate).toFixed(2)),
-    exchangeRate: conversionResult.exchangeRate,
-    rateDate: conversionResult.rateDate,
-    isMissing: conversionResult.isMissing
-  };
+  return applyRate(amount, conversionResult);
 }
 
 /**
@@ -309,152 +323,68 @@ export async function convertToEUR(
  * @returns Array of conversion results in the same order as the input, with null for failures
  */
 export async function batchConvertToEUR(
-  transactions: Array<{ amount: number; currency: string; date: string }>,
+  transactions: ConversionInput[],
   batchSize: number = 20,
   delayMs: number = 200
 ): Promise<Array<CurrencyConversionResult | null>> {
-  const { eurTransactions, nonEurTransactions } = splitTransactions(transactions);
-  const uniqueRateKeys = groupByRateKey(nonEurTransactions);
-  const rateResults = await fetchRatesForUniqueKeys(uniqueRateKeys, batchSize, delayMs);
-  return assembleConversionResults(transactions, eurTransactions, uniqueRateKeys, rateResults);
-}
+  const results: Array<CurrencyConversionResult | null> = transactions.map(() => null);
 
-// --- Helper functions to reduce cognitive complexity ---
-
-/**
- * Splits transactions into EUR (handled inline) and non-EUR (requires API lookup) groups.
- */
-function splitTransactions(
-  transactions: Array<{ amount: number; currency: string; date: string }>
-): {
-  eurTransactions: Array<{ index: number; result: CurrencyConversionResult }>;
-  nonEurTransactions: Array<{ index: number; transaction: { amount: number; currency: string; date: string } }>;
-} {
-  const eurTransactions: Array<{ index: number; result: CurrencyConversionResult }> = [];
-  const nonEurTransactions: Array<{ index: number; transaction: { amount: number; currency: string; date: string } }> = [];
-
-  for (let index = 0; index < transactions.length; index++) {
-    const transaction = transactions[index];
-    if (transaction.currency === 'EUR') {
-      eurTransactions.push({
-        index,
-        result: {
-          eurAmount: transaction.amount,
-          exchangeRate: 1,
-          rateDate: transaction.date,
-          isMissing: false,
-        },
-      });
-    } else {
-      nonEurTransactions.push({ index, transaction });
+  // EUR is converted inline; the rest share one rate lookup per (date, currency).
+  const lookups = new Map<string, { date: string; currency: string; indices: number[] }>();
+  transactions.forEach(({ amount, currency, date }, index) => {
+    if (currency === 'EUR') {
+      results[index] = { eurAmount: amount, exchangeRate: 1, rateDate: date, isMissing: false };
+      return;
     }
-  }
-  return { eurTransactions, nonEurTransactions };
-}
-
-/**
- * Groups non-EUR transactions by their unique rate key (date-currency combination)
- * so that identical rate lookups are performed only once.
- */
-function groupByRateKey(
-  nonEurTransactions: Array<{ index: number; transaction: { amount: number; currency: string; date: string } }>
-): Map<string, { indices: number[]; transaction: { amount: number; currency: string; date: string } }> {
-  const uniqueRateKeys = new Map<string, { indices: number[]; transaction: { amount: number; currency: string; date: string } }>();
-  for (const { index, transaction } of nonEurTransactions) {
-    const rateKey = `${transaction.date}-${transaction.currency}`;
-    const existing = uniqueRateKeys.get(rateKey);
+    const key = `${date}-${currency}`;
+    const existing = lookups.get(key);
     if (existing) {
       existing.indices.push(index);
     } else {
-      uniqueRateKeys.set(rateKey, { indices: [index], transaction });
+      lookups.set(key, { date, currency, indices: [index] });
     }
-  }
-  return uniqueRateKeys;
+  });
+
+  const groups = Array.from(lookups.values());
+  const rates = await fetchRates(groups, batchSize, delayMs);
+
+  groups.forEach(({ indices }, i) => {
+    const rate = rates[i];
+    if (!rate) return;
+    for (const index of indices) {
+      results[index] = applyRate(transactions[index].amount, rate);
+    }
+  });
+
+  return results;
 }
 
 /**
- * Fetches exchange rates for unique (date, currency) pairs in batches with delays.
+ * Fetches the rate of each (date, currency) pair, in batches with delays.
+ * The results line up with `pairs`.
  */
-async function fetchRatesForUniqueKeys(
-  uniqueRateKeys: Map<string, { indices: number[]; transaction: { amount: number; currency: string; date: string } }>,
+async function fetchRates(
+  pairs: Array<{ date: string; currency: string }>,
   batchSize: number,
   delayMs: number
-): Promise<Map<string, CurrencyConversionResult | null>> {
-  const uniqueRateEntries = Array.from(uniqueRateKeys.entries());
-  const rateResults = new Map<string, CurrencyConversionResult | null>();
+): Promise<Array<CurrencyConversionResult | null>> {
+  const rates: Array<CurrencyConversionResult | null> = [];
 
-  for (let i = 0; i < uniqueRateEntries.length; i += batchSize) {
-    const batch = uniqueRateEntries.slice(i, i + batchSize);
+  for (let i = 0; i < pairs.length; i += batchSize) {
+    const batch = pairs.slice(i, i + batchSize);
 
-    const batchPromises = batch.map(async ([rateKey, { transaction }], index) => {
-      if (index > 0) {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
-      const exchangeRate = await getExchangeRate(transaction.date, transaction.currency);
-      if (exchangeRate) {
-        return {
-          rateKey,
-          result: {
-            eurAmount: Number((transaction.amount / exchangeRate.exchangeRate).toFixed(2)),
-            exchangeRate: exchangeRate.exchangeRate,
-            rateDate: exchangeRate.rateDate,
-            isMissing: exchangeRate.isMissing,
-          },
-        };
-      }
-      return { rateKey, result: null };
-    });
+    const batchRates = await Promise.all(
+      batch.map(async ({ date, currency }, index) => {
+        if (index > 0) await sleep(50);
+        return getExchangeRate(date, currency);
+      })
+    );
+    rates.push(...batchRates);
 
-    const batchResults = await Promise.all(batchPromises);
-    for (const { rateKey, result } of batchResults) {
-      rateResults.set(rateKey, result);
-    }
-
-    if (i + batchSize < uniqueRateEntries.length) {
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-    }
+    if (i + batchSize < pairs.length) await sleep(delayMs);
   }
 
-  return rateResults;
-}
-
-/**
- * Assembles the final conversion results array, applying the fetched rates
- * to all transactions that share the same (date, currency) key.
- */
-function assembleConversionResults(
-  transactions: Array<{ amount: number; currency: string; date: string }>,
-  eurTransactions: Array<{ index: number; result: CurrencyConversionResult }>,
-  uniqueRateKeys: Map<string, { indices: number[]; transaction: { amount: number; currency: string; date: string } }>,
-  rateResults: Map<string, CurrencyConversionResult | null>
-): Array<CurrencyConversionResult | null> {
-  const finalResults: Array<CurrencyConversionResult | null> = Array.from({ length: transactions.length }, () => null);
-
-  for (const { index, result } of eurTransactions) {
-    finalResults[index] = result;
-  }
-
-  for (const [rateKey, group] of Array.from(uniqueRateKeys.entries())) {
-    const baseRate = rateResults.get(rateKey);
-    const indices = group.indices;
-    if (baseRate) {
-      for (const idx of indices) {
-        const originalAmount = transactions[idx].amount;
-        finalResults[idx] = {
-          eurAmount: Number((originalAmount / baseRate.exchangeRate).toFixed(2)),
-          exchangeRate: baseRate.exchangeRate,
-          rateDate: baseRate.rateDate,
-          isMissing: baseRate.isMissing,
-        };
-      }
-    } else {
-      for (const idx of indices) {
-        finalResults[idx] = null;
-      }
-    }
-  }
-
-  return finalResults;
+  return rates;
 }
 
 /**
@@ -465,7 +395,7 @@ function assembleConversionResults(
  * @param targetCurrency - The target currency to check for missing rates
  * @returns Array of date strings (YYYY-MM-DD) for which rates are missing
  */
-export async function getMissingExchangeRateDates(targetCurrency: string): Promise<string[]> {
+async function getMissingExchangeRateDates(targetCurrency: string): Promise<string[]> {
   const supabase = createClient();
 
   const { data, error } = await supabase

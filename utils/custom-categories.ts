@@ -81,7 +81,7 @@ const iconCache = new Map<string, ComponentType<{ className?: string; size?: num
  * do not pull the whole set into the bundle. One component per name, cached, so
  * React sees a stable type across renders.
  */
-export function customIconComponent(name: string) {
+function customIconComponent(name: string) {
   let component = iconCache.get(name)
   if (!component) {
     const iconName = toIconName(name) as IconName

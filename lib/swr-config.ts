@@ -20,7 +20,7 @@ let globalCache: Map<string, any> | null = null
  * @returns An {@link SWRConfiguration} object with the application's
  *          performance-optimised defaults.
  */
-export const getSwrConfig = (): SWRConfiguration => {
+const getSwrConfig = (): SWRConfiguration => {
   const baseConfig: SWRConfiguration = {
     // Optimized revalidation settings for instant app access on iOS Safari
     revalidateOnFocus: false,
@@ -71,10 +71,6 @@ export const getClientSwrConfig = (): SWRConfiguration => {
         const persistedCache = loadCacheFromStorage()
         const newCache = persistedCache || new Map()
         globalCache = newCache
-
-        if (persistedCache) {
-          console.log('Cache hydrated synchronously with', persistedCache.size, 'entries')
-        }
 
         // Setup periodic saves
         setupPeriodicSave(() => globalCache && saveCacheToStorage(globalCache))

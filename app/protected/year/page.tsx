@@ -6,6 +6,7 @@ import { ArrowUp, Search } from "lucide-react";
 import { useYearTransactions } from "@/hooks/useYearTransactions";
 import { useAvailableYears } from "@/hooks/useAvailableYears";
 import { usePullToRefresh } from "@/hooks/usePullToRefresh";
+import { useScrollToTop } from "@/hooks/useScrollToTop";
 import { useYearPrefetch } from "@/hooks/useYearPrefetch";
 import { HorizontalYearSelector } from "@/components/ui/horizontal-year-selector";
 import { Button } from "@/components/ui/button";
@@ -35,7 +36,7 @@ export default function YearSummaryPage() {
   }, [searchParams]);
 
   const [currentYear, setCurrentYear] = useState(initialYear);
-  const [showScrollTop, setShowScrollTop] = useState(false);
+  const { showScrollTop, scrollToTop } = useScrollToTop();
 
   useEffect(() => {
     setCurrentYear(initialYear);
@@ -65,31 +66,6 @@ export default function YearSummaryPage() {
       await mutate();
     },
   });
-
-  // Handle scroll to show/hide scroll-to-top button
-  useEffect(() => {
-    const handleScroll = () => {
-      const win = globalThis as unknown as Window;
-      setShowScrollTop(typeof win.scrollY === "number" && win.scrollY > 300);
-    };
-
-    if (typeof globalThis.addEventListener === "function") {
-      globalThis.addEventListener("scroll", handleScroll as EventListener);
-      return () =>
-        globalThis.removeEventListener("scroll", handleScroll as EventListener);
-    }
-    return undefined;
-  }, []);
-
-  const scrollToTop = useCallback(() => {
-    const win = globalThis as unknown as Window;
-    if (typeof win.scrollTo === "function") {
-      win.scrollTo({
-        top: 0,
-        behavior: "smooth",
-      });
-    }
-  }, []);
 
   const handleSearchClick = useCallback(() => {
     router.push(`/protected/search?from_year=${currentYear}`);

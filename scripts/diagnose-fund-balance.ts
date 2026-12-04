@@ -119,7 +119,6 @@ async function main() {
     console.log(`  Initial amount: ${fund.amount}`);
 
     for (const tx of fundTxs) {
-      const prev = balance;
       let operation = "";
 
       if (tx.is_money_transfer) {

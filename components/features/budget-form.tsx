@@ -79,7 +79,7 @@ export function BudgetForm({ initialData, existingCategories = [], mode, onClose
                     category,
                     amount: parsedAmount,
                     user_id: user.id
-                } as any)
+                })
                 toast.success("Budget created successfully")
             } else if (initialData) {
                 await updateBudget(initialData.id, {

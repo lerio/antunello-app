@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
 import { getErrorMessage, jsonError, requireUserId } from '@/app/api/_lib/route-utils';
+import { settingsOf } from '@/utils/bank-integrations';
 
 /**
  * Update fields in the `settings` JSON of an integration config.
@@ -47,7 +48,7 @@ export async function POST(request: NextRequest) {
         }
 
         // 2. Update settings
-        const currentSettings = (config.settings as any) || {};
+        const currentSettings = settingsOf(config);
         const updatedSettings = {
             ...currentSettings,
             // Only update fields if they are provided in the request
@@ -70,7 +71,7 @@ export async function POST(request: NextRequest) {
 
         return NextResponse.json({ success: true, settings: updatedSettings });
 
-    } catch (error: any) {
+    } catch (error) {
         console.error('Update mapping error:', error);
         return jsonError(getErrorMessage(error), 500);
     }
