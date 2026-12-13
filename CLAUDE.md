@@ -266,7 +266,7 @@ Bank-imported transactions awaiting review:
 
 ### Charts and Analytics
 - `useMonthPace.ts` — Home's month figures from `get_month_pace` (spent to date, typical-by-today, net vs previous month, last 30 complete days) and `get_month_movers`
-- `useNetWorthSeries.ts` — Per-bucket balance deltas from `get_net_worth_series`
+- `useNetWorthSeries.ts` — Per-bucket balance deltas from `get_real_net_worth_series`
 - `useCategoryHistory.ts` — Compute category spending history for time ranges
 
 ### Mutations
@@ -304,7 +304,7 @@ Bank-imported transactions awaiting review:
 - Row Level Security (RLS) policies for complete user data isolation
 - Triggers for `updated_at` auto-updates and title pattern frequency maintenance
 - Composite indexes on `(user_id, date)`, `(user_id, currency)` for query performance
-- RPC functions: `get_overall_total_eur` (efficient total calculation), `get_fund_balances` (per-fund transaction deltas), `get_month_pace` (month-to-date spend, net and typical-by-today baseline), `get_month_movers` (per-category pace for the gap), `get_net_worth_series` (bucket deltas for the trend), `cleanup_old_title_patterns`
+- RPC functions: `get_overall_total_eur` (efficient total calculation), `get_fund_balances` (per-fund transaction deltas), `get_month_pace` (month-to-date spend, net and typical-by-today baseline), `get_month_movers` (per-category pace for the gap), `get_real_net_worth_series` (bucket deltas for the trend, real transactions), `get_net_worth_change_since` (real change since a date, for the vs last month/year rows), `cleanup_old_title_patterns`
 - No real-time subscriptions; changes from other devices are found by polling (see `BackgroundSyncProvider`)
 - CET timezone-aware year boundaries (Jan 1 00:00 CET = Dec 31 23:00 UTC)
 

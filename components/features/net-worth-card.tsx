@@ -18,6 +18,7 @@ import { PrivacyBlur } from "@/components/ui/privacy-blur";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useFundCategories } from "@/hooks/useFundCategories";
 import { useIsDesktop } from "@/hooks/useIsDesktop";
+import { useNetWorthChange } from "@/hooks/useNetWorthChange";
 import { useNetWorthSeries, SeriesBucket } from "@/hooks/useNetWorthSeries";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { formatCurrency } from "@/utils/currency";
@@ -145,6 +146,35 @@ function compactAmount(value: number): string {
   return Math.abs(value) >= 10000 ? `${Math.round(value / 1000)}k` : value.toFixed(0);
 }
 
+/** One "vs last month" style row: signed change, green up and red down. */
+function ChangeRow({ label, monthsBack }: { label: string; monthsBack: number }) {
+  const { change, isLoading, error } = useNetWorthChange(monthsBack);
+  const { privacyMode } = usePrivacyMode();
+
+  const rounded = change === undefined ? 0 : Math.round(change * 100) / 100;
+  const ready = !isLoading && !error && change !== undefined;
+  const color = !ready || rounded === 0
+    ? "text-foreground"
+    : rounded > 0
+      ? "text-positive"
+      : "text-negative";
+
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <span>{label}</span>
+      {isLoading ? (
+        <Skeleton className="h-4 w-20" />
+      ) : (
+        <span className={`text-sm font-medium ${color}`}>
+          <PrivacyBlur blur={privacyMode}>
+            {ready ? `${rounded > 0 ? "+" : rounded < 0 ? "-" : ""}${eur(rounded)}` : "—"}
+          </PrivacyBlur>
+        </span>
+      )}
+    </div>
+  );
+}
+
 /**
  * Home's position block: what everything is worth, how it moved this month,
  * how fresh the figure is, and the trend it sits on.
@@ -228,6 +258,11 @@ export default function NetWorthCard() {
           Check funds
         </Link>
       </p>
+
+      <div className="mt-3 space-y-0.5 text-xs text-muted-foreground">
+        <ChangeRow label="vs last month" monthsBack={1} />
+        <ChangeRow label="vs last year" monthsBack={12} />
+      </div>
 
       {chartOpen && (error ? (
         <p className="mt-4 text-sm text-muted-foreground">

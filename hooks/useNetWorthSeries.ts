@@ -3,7 +3,7 @@
 import useSWR from "swr";
 import { createClient } from "@/utils/supabase/client";
 
-/** Bucket widths the `get_net_worth_series` RPC understands. */
+/** Bucket widths the `get_real_net_worth_series` RPC understands. */
 export type SeriesBucket = "day" | "week" | "month";
 
 /**
@@ -18,7 +18,7 @@ interface NetWorthBucket {
   delta: number;
 }
 
-/** Row shape returned by the `get_net_worth_series` RPC. */
+/** Row shape returned by the `get_real_net_worth_series` RPC. */
 type SeriesRow = {
   bucket_start: string;
   delta: number;
@@ -53,7 +53,7 @@ export function useNetWorthSeries(from: string | null, bucket: SeriesBucket) {
       const userId = session?.user?.id;
       if (!userId) return [];
 
-      const { data: rows, error: rpcError } = await supabase.rpc("get_net_worth_series", {
+      const { data: rows, error: rpcError } = await supabase.rpc("get_real_net_worth_series", {
         p_user_id: userId,
         p_from: from ?? EPOCH,
         p_bucket: bucket,
