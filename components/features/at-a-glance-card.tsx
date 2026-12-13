@@ -129,9 +129,10 @@ export default function AtAGlanceCard() {
       .slice(0, 5);
   }, [movers]);
 
+  // Spending more than last month is bad news, so positive is unfavourable.
   const prevMonthDelta =
-    pace && pace.prevMonthNetToDay !== null
-      ? pace.netToDate - pace.prevMonthNetToDay
+    pace && pace.prevMonthSpentToDay > 0
+      ? pace.spentToDate - pace.prevMonthSpentToDay
       : null;
 
   return (
@@ -241,58 +242,34 @@ export default function AtAGlanceCard() {
             </div>
           )}
 
-          <div className="mt-3 divide-y divide-border border-t border-border">
-            {prevMonthDelta !== null && (
-              <div className="flex items-baseline justify-between gap-3 py-2">
-                <span className="text-xs text-muted-foreground">
-                  Spent vs {previousMonthRange(pace.monthStart, pace.asOfDate)}
-                </span>
-                <span
-                  className={`shrink-0 text-sm font-medium ${
-                    prevMonthDelta > 0
-                      ? "text-negative"
-                      : prevMonthDelta < 0
-                        ? "text-positive"
-                        : "text-muted-foreground"
-                  }`}
-                >
-                  <PrivacyBlur blur={privacyMode}>
-                    <span aria-hidden="true">{arrow(prevMonthDelta)}</span>{" "}
-                    <span className="sr-only">
-                      {prevMonthDelta > 0
-                        ? "up "
-                        : prevMonthDelta < 0
-                          ? "down "
-                          : ""}
-                    </span>
-                    {signedEur(prevMonthDelta)}
-                  </PrivacyBlur>
-                </span>
-              </div>
-            )}
-            <div className="flex items-baseline justify-between gap-3 py-2">
+          {prevMonthDelta !== null && (
+            <div className="mt-3 flex items-baseline justify-between gap-3 border-t border-border py-2">
               <span className="text-xs text-muted-foreground">
-                Net cash flow, last 30 days
+                Spent vs {previousMonthRange(pace.monthStart, pace.asOfDate)}
               </span>
               <span
                 className={`shrink-0 text-sm font-medium ${
-                  pace.prior30dNet >= 0 ? "text-positive" : "text-negative"
+                  prevMonthDelta > 0
+                    ? "text-negative"
+                    : prevMonthDelta < 0
+                      ? "text-positive"
+                      : "text-muted-foreground"
                 }`}
               >
                 <PrivacyBlur blur={privacyMode}>
-                  <span aria-hidden="true">{arrow(pace.prior30dNet)}</span>{" "}
+                  <span aria-hidden="true">{arrow(prevMonthDelta)}</span>{" "}
                   <span className="sr-only">
-                    {pace.prior30dNet > 0
+                    {prevMonthDelta > 0
                       ? "up "
-                      : pace.prior30dNet < 0
+                      : prevMonthDelta < 0
                         ? "down "
                         : ""}
                   </span>
-                  {signedEur(pace.prior30dNet)}
+                  {signedEur(prevMonthDelta)}
                 </PrivacyBlur>
               </span>
             </div>
-          </div>
+          )}
             </>
           )}
         </div>

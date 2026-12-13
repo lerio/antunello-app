@@ -16,16 +16,12 @@ interface MonthPace {
   spentToDate: number;
   /** The split-across-year share of those expenses. */
   splitSpentToDate: number;
-  /** Income minus expenses so far this month. Negative before payday. */
-  netToDate: number;
-  /** The previous month's net, measured to the same day of month. */
-  prevMonthNetToDay: number | null;
+  /** The previous month's expenses, measured to the same day of month. */
+  prevMonthSpentToDay: number;
   /** Where a typical month would be by the same day. Null without history. */
   typicalSpentToDate: number | null;
   /** The same, for normal (non-split) expenses only. Null without history. */
   typicalNormalSpentToDate: number | null;
-  /** Income minus expenses over the 30 complete days ending yesterday. */
-  prior30dNet: number;
 }
 
 /** Row shape returned by the `get_month_pace` RPC. */
@@ -35,12 +31,11 @@ type MonthPaceRow = {
   spent_to_date: number;
   // Absent until migration 025 has been applied.
   split_spent_to_date?: number | null;
-  net_to_date: number;
-  prev_month_net_to_day: number | null;
+  // Absent until migration 032 has been applied.
+  prev_month_spent_to_day?: number | null;
   typical_spent_to_date: number | null;
   // Absent until migration 031 has been applied.
   typical_normal_spent_to_date?: number | null;
-  prior_30d_net: number;
 };
 
 /** Numeric columns arrive as strings from PostgREST; nulls pass through. */
@@ -50,8 +45,8 @@ function toNumberOrNull(value: number | string | null): number | null {
 
 /**
  * Hook to fetch the current month's pace: what has been spent, where a
- * typical month would be by the same day, and how the net compares with the
- * previous month and the last 30 complete days.
+ * typical month would be by the same day, and what the previous month had
+ * spent by then.
  *
  * All arithmetic — including the split-across-year expansion and the
  * median-based "usual" month — happens in SQL, so no transaction rows cross
@@ -99,11 +94,9 @@ export function useMonthPace() {
         asOfDate: row.as_of_date,
         spentToDate: Number(row.spent_to_date) || 0,
         splitSpentToDate: Number(row.split_spent_to_date) || 0,
-        netToDate: Number(row.net_to_date) || 0,
-        prevMonthNetToDay: toNumberOrNull(row.prev_month_net_to_day),
+        prevMonthSpentToDay: Number(row.prev_month_spent_to_day) || 0,
         typicalSpentToDate: toNumberOrNull(row.typical_spent_to_date),
         typicalNormalSpentToDate: toNumberOrNull(row.typical_normal_spent_to_date ?? null),
-        prior30dNet: Number(row.prior_30d_net) || 0,
       };
     }
   );
