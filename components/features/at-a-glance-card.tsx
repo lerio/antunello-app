@@ -54,6 +54,40 @@ function moverParts(mover: { mainCategory: string; delta: number }): {
   };
 }
 
+/** Pill comparing a spent-to-date figure against its usual, as a percentage. */
+function PaceBadge({
+  percent,
+  privacyMode,
+}: {
+  percent: number;
+  privacyMode: boolean;
+}) {
+  const mood = percent > 0.5 ? "more" : percent < -0.5 ? "less" : "inline";
+  const chipClass =
+    mood === "more"
+      ? "bg-negative/10 text-negative"
+      : mood === "less"
+        ? "bg-positive/10 text-positive"
+        : "bg-muted text-muted-foreground";
+  return (
+    <span
+      className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${chipClass}`}
+    >
+      <PrivacyBlur blur={privacyMode}>
+        {mood === "inline" ? (
+          "In line with usual"
+        ) : (
+          <>
+            <span aria-hidden="true">{mood === "more" ? "▲" : "▼"}</span>{" "}
+            <span className="sr-only">{mood === "more" ? "above " : "below "}</span>
+            {Math.round(Math.abs(percent))}% vs usual
+          </>
+        )}
+      </PrivacyBlur>
+    </span>
+  );
+}
+
 /**
  * Home's "This month" block: what has been spent, how it compares with a usual
  * month at the same point, and the categories driving the gap.
@@ -70,33 +104,12 @@ export default function AtAGlanceCard() {
   const percent =
     pace && hasPace ? ((pace.spentToDate - usual) / usual) * 100 : null;
 
-  const mood =
-    percent === null
-      ? "unknown"
-      : percent > 0.5
-        ? "more"
-        : percent < -0.5
-          ? "less"
-          : "inline";
-
-  const chipClass =
-    mood === "more"
-      ? "bg-negative/10 text-negative"
-      : mood === "less"
-        ? "bg-positive/10 text-positive"
-        : "bg-muted text-muted-foreground";
-  const barClass =
-    mood === "more"
-      ? "bg-negative"
-      : mood === "less"
-        ? "bg-positive"
-        : "bg-muted-foreground/60";
-
-  // The bar reads left to right: spent so far, with a tick at the usual level.
-  // The 10% headroom keeps an over-spend visible instead of clipping at 100%.
-  const scale = pace && hasPace ? Math.max(pace.spentToDate, usual) * 1.1 : 1;
-  const spentWidth = pace ? Math.min(100, (pace.spentToDate / scale) * 100) : 0;
-  const usualPosition = hasPace ? Math.min(100, (usual / scale) * 100) : 0;
+  const normalSpent = pace ? Math.max(0, pace.spentToDate - pace.splitSpentToDate) : 0;
+  const normalUsual = pace?.typicalNormalSpentToDate ?? null;
+  const normalPercent =
+    normalUsual !== null && normalUsual > 0
+      ? ((normalSpent - normalUsual) / normalUsual) * 100
+      : null;
 
   // Group by main category, then pick the five biggest movers either way.
   const culprits = useMemo(() => {
@@ -164,34 +177,19 @@ export default function AtAGlanceCard() {
               <PrivacyBlur blur={privacyMode}>{eur(pace.spentToDate)}</PrivacyBlur>
             </span>
             {percent !== null && (
-              <span
-                className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${chipClass}`}
-              >
-                <PrivacyBlur blur={privacyMode}>
-                  {mood === "inline" ? (
-                    "In line with usual"
-                  ) : (
-                    <>
-                      <span aria-hidden="true">
-                        {mood === "more" ? "▲" : "▼"}
-                      </span>{" "}
-                      <span className="sr-only">
-                        {mood === "more" ? "above " : "below "}
-                      </span>
-                      {Math.round(Math.abs(percent))}% vs usual
-                    </>
-                  )}
-                </PrivacyBlur>
-              </span>
+              <PaceBadge percent={percent} privacyMode={privacyMode} />
             )}
           </div>
           <div className="mt-2 space-y-0.5 text-xs text-muted-foreground">
             <div className="flex items-baseline justify-between gap-3">
-              <span>Normal expenses</span>
+              <span className="flex items-baseline gap-2">
+                <span>Normal expenses</span>
+                {normalPercent !== null && (
+                  <PaceBadge percent={normalPercent} privacyMode={privacyMode} />
+                )}
+              </span>
               <span className="text-sm font-medium text-foreground">
-                <PrivacyBlur blur={privacyMode}>
-                  {eur(Math.max(0, pace.spentToDate - pace.splitSpentToDate))}
-                </PrivacyBlur>
+                <PrivacyBlur blur={privacyMode}>{eur(normalSpent)}</PrivacyBlur>
               </span>
             </div>
             <div className="flex items-baseline justify-between gap-3">
@@ -201,29 +199,6 @@ export default function AtAGlanceCard() {
               </span>
             </div>
           </div>
-
-          {hasPace && (
-            <div className="relative mt-4 pb-6">
-              <div className="h-1.5 w-full rounded-full bg-muted">
-                <div
-                  className={`h-full rounded-full ${barClass}`}
-                  style={{ width: `${spentWidth}%` }}
-                />
-              </div>
-              <div
-                className="absolute -top-1 h-3.5 w-0.5 -translate-x-1/2 rounded-full bg-foreground/50"
-                style={{ left: `${usualPosition}%` }}
-              />
-              <span
-                className="absolute top-3 -translate-x-1/2 text-[10px] leading-none text-muted-foreground"
-                style={{
-                  left: `${Math.min(94, Math.max(6, usualPosition))}%`,
-                }}
-              >
-                usual
-              </span>
-            </div>
-          )}
 
           {detailOpen && (
             <>
