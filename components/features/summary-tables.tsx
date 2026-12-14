@@ -13,6 +13,7 @@ import {
   type CategoryData,
   type TotalsItem,
 } from "@/utils/year-summary";
+import type { MonthComparison } from "@/utils/month-comparison";
 
 function formatAmount(amount: number) {
   return formatCurrency(amount, "EUR");
@@ -67,6 +68,7 @@ type TotalsTableProps = {
   readonly lastCompleteMonth: number;
   readonly isCurrentMonthView?: boolean;
   readonly periodLabel?: string;
+  readonly monthComparison?: MonthComparison | null;
 };
 
 export function TotalsTable({
@@ -86,6 +88,7 @@ export function TotalsTable({
   lastCompleteMonth,
   isCurrentMonthView = false,
   periodLabel,
+  monthComparison = null,
 }: TotalsTableProps) {
   // The monthly summary is the redesigned card; the yearly one is deferred.
   const isMonthly = currentYear === undefined;
@@ -168,7 +171,7 @@ export function TotalsTable({
           )}
         </div>
       )}
-      <div className="mt-3 overflow-hidden">
+      <div className="mt-2 sm:mt-3 overflow-hidden">
         <table className="w-full">
           {currentYear !== undefined && isDetailsExpanded && (
             <thead>
@@ -272,9 +275,7 @@ export function TotalsTable({
                   <td className="py-2 sm:py-3 px-1 sm:px-2 text-right">
                     <span className={amountClass}>
                       <PrivacyBlur blur={privacyMode}>
-                        {`${isMonthly && isIncomeRow ? "+" : ""}${formatAmount(
-                          Math.abs(item.total),
-                        )}`}
+                        {formatAmount(Math.abs(item.total))}
                       </PrivacyBlur>
                     </span>
                   </td>
@@ -308,6 +309,28 @@ export function TotalsTable({
             })}
           </tbody>
         </table>
+        {isMonthly && isDetailsExpanded && monthComparison && (
+          <div className="flex items-center justify-between gap-2 px-1 py-2 sm:px-2 sm:py-3">
+            <span className="text-xs text-muted-foreground">
+              {`Net vs ${monthComparison.window}`}
+            </span>
+            <span
+              className={`text-sm font-medium tabular-nums ${
+                monthComparison.delta > 0
+                  ? "text-positive"
+                  : monthComparison.delta < 0
+                    ? "text-negative"
+                    : "text-muted-foreground"
+              }`}
+            >
+              <PrivacyBlur blur={privacyMode}>
+                {`${
+                  monthComparison.delta > 0 ? "▲" : monthComparison.delta < 0 ? "▼" : "–"
+                } ${formatAmount(Math.abs(monthComparison.delta))}`}
+              </PrivacyBlur>
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );

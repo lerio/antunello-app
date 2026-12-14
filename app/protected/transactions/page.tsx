@@ -20,6 +20,7 @@ import { FloatingButton } from "@/components/ui/floating-button";
 import { TransactionViewTabs } from "@/components/ui/transaction-view-tabs";
 import { PullToRefreshIndicator } from "@/components/ui/pull-to-refresh-indicator";
 import { Transaction } from "@/types/database";
+import { computeMonthComparison } from "@/utils/month-comparison";
 import { createClient } from "@/utils/supabase/client";
 import { transactionCache } from "@/utils/simple-cache";
 import toast from "react-hot-toast";
@@ -161,6 +162,37 @@ export default function ProtectedPage() {
       totalSplitAmountEur,
     };
   }, [splitSources, selectedYear, selectedMonth, transactions]);
+
+  const previousMonth =
+    selectedMonth === 1
+      ? { year: selectedYear - 1, month: 12 }
+      : { year: selectedYear, month: selectedMonth - 1 };
+  const { transactions: previousMonthTransactions } = useTransactionsOptimized(
+    previousMonth.year,
+    previousMonth.month,
+  );
+  const { data: previousSplitSources = [] } = useSplitSourcesForYear(
+    previousMonth.year,
+  );
+  const monthComparison = useMemo(
+    () =>
+      computeMonthComparison({
+        year: selectedYear,
+        month: selectedMonth,
+        transactions,
+        previousMonthTransactions,
+        splitSources,
+        previousSplitSources,
+      }),
+    [
+      selectedYear,
+      selectedMonth,
+      transactions,
+      previousMonthTransactions,
+      splitSources,
+      previousSplitSources,
+    ],
+  );
 
   const { availableMonths, isLoading: monthsLoading } = useAvailableMonths();
 
@@ -502,6 +534,7 @@ export default function ProtectedPage() {
                 selectedMonth={selectedMonth}
                 expectedSplitAmountEur={expectedSplitAmountEur}
                 totalSplitAmountEur={totalSplitAmountEur}
+                monthComparison={monthComparison}
               />
             )}
           </div>

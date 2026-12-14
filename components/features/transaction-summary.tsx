@@ -11,6 +11,7 @@ import {
   extendWithCategoryRows,
   filterTransactionsToLastCompleteMonth,
 } from "@/utils/year-summary";
+import type { MonthComparison } from "@/utils/month-comparison";
 import { CategoriesTable, TotalsTable } from "./summary-tables";
 
 type TransactionSummaryProps = {
@@ -21,6 +22,7 @@ type TransactionSummaryProps = {
   readonly selectedYear?: number;
   readonly expectedSplitAmountEur?: number;
   readonly totalSplitAmountEur?: number;
+  readonly monthComparison?: MonthComparison | null;
 };
 
 export default function TransactionSummary({
@@ -31,6 +33,7 @@ export default function TransactionSummary({
   selectedYear,
   expectedSplitAmountEur = 0,
   totalSplitAmountEur = 0,
+  monthComparison = null,
 }: TransactionSummaryProps) {
   useCustomCategories(); // re-render when custom category icons arrive
   // State for collapsible categories in monthly view
@@ -256,6 +259,7 @@ export default function TransactionSummary({
           lastCompleteMonth={lastCompleteMonth}
           isCurrentMonthView={isCurrentMonthView}
           periodLabel={periodLabel}
+          monthComparison={monthComparison}
         />
       )}
 

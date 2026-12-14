@@ -249,13 +249,13 @@ export default function NetWorthCard() {
         </div>
       )}
 
-      <p className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+      <p className="mt-1 flex items-center justify-between gap-2 text-xs text-muted-foreground">
         <span>as of {todayLabel()}</span>
         <Link
           href="/protected/funds"
           className="font-medium text-foreground underline underline-offset-2 hover:text-muted-foreground"
         >
-          Check funds
+          View funds
         </Link>
       </p>
 

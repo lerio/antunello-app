@@ -122,7 +122,7 @@ export default function RootLayout({
                   </Suspense>
                 </main>
 
-                <footer className="w-full flex items-center justify-center border-t mx-auto text-center text-xs gap-8 py-6 mb-16 md:mb-0">
+                <footer className="w-full flex items-center justify-center border-t mx-auto text-center text-xs gap-8 py-6 mb-14 md:mb-0">
                   <p>
                     Made in 🇯🇵 🇪🇸 by{" "}
                     <a
