@@ -9,6 +9,7 @@ import {
   Line,
   LineChart,
   ReferenceDot,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -22,7 +23,11 @@ import { useNetWorthChange } from "@/hooks/useNetWorthChange";
 import { useNetWorthSeries, SeriesBucket } from "@/hooks/useNetWorthSeries";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { formatCurrency } from "@/utils/currency";
-import { getStartDateForTimeRange, TimeRange } from "@/utils/time-range";
+import {
+  dayAfterSameDayEarlier,
+  getStartDateForTimeRange,
+  TimeRange,
+} from "@/utils/time-range";
 
 /** Bucket width per range: enough resolution to read the shape, no more. */
 const BUCKET_BY_RANGE: Record<TimeRange, SeriesBucket> = {
@@ -40,6 +45,13 @@ const RANGE_LABELS: Record<TimeRange, string> = {
   all: "All time",
 };
 
+/** Horizontal markers, told apart by dash pattern. */
+const REFERENCE_DASHES = {
+  now: undefined,
+  lastMonth: "8 4",
+  lastYear: "2 3",
+} as const;
+
 /** `1.234,56 €` — the app's single currency formatter, never hand-prefixed. */
 function eur(amount: number): string {
   return formatCurrency(Math.abs(amount), "EUR");
@@ -49,6 +61,38 @@ function eur(amount: number): string {
 function parseDay(iso: string): Date {
   const [year, month, day] = iso.split("-").map(Number);
   return new Date(Date.UTC(year, month - 1, day));
+}
+
+/** The same calendar day `monthsBack` months ago, as `YYYY-MM-DD`. */
+function sameDayEarlier(monthsBack: number): string {
+  // `en-CA` formats the local date as `YYYY-MM-DD`.
+  const next = parseDay(
+    dayAfterSameDayEarlier(new Date().toLocaleDateString("en-CA"), monthsBack)
+  );
+  next.setUTCDate(next.getUTCDate() - 1);
+  return next.toISOString().split("T")[0];
+}
+
+/**
+ * Moves the point covering `date` onto that exact day and balance, and returns
+ * its index (-1 if none covers it).
+ *
+ * A weekly point carries its week's closing balance, so a marker for a single
+ * day would otherwise sit off the curve. A `date` up to a week before the first
+ * point takes the first point, since the series can start just after it.
+ */
+function pinPoint(
+  points: { date: string; balance: number }[],
+  date: string,
+  balance: number
+): number {
+  let index = points.findLastIndex((point) => point.date <= date);
+  const weekMs = 7 * 24 * 60 * 60 * 1000;
+  if (index < 0 && points.length > 0 && Date.parse(points[0].date) - Date.parse(date) <= weekMs) {
+    index = 0;
+  }
+  if (index >= 0) points[index] = { date, balance };
+  return index;
 }
 
 /** `3 Oct`, from a `YYYY-MM-DD` string. */
@@ -147,7 +191,16 @@ function compactAmount(value: number): string {
 }
 
 /** One "vs last month" style row: signed change, green up and red down. */
-function ChangeRow({ label, monthsBack }: { label: string; monthsBack: number }) {
+function ChangeRow({
+  label,
+  monthsBack,
+  dash,
+}: {
+  label: string;
+  monthsBack: number;
+  /** Dash pattern of this row's line on the chart. */
+  dash: string;
+}) {
   const { change, isLoading, error } = useNetWorthChange(monthsBack);
   const { privacyMode } = usePrivacyMode();
 
@@ -161,7 +214,12 @@ function ChangeRow({ label, monthsBack }: { label: string; monthsBack: number })
 
   return (
     <div className="flex items-baseline justify-between gap-3">
-      <span>{label}</span>
+      <span className="flex items-center gap-1.5">
+        {label}
+        <svg width="20" height="2" aria-hidden="true">
+          <line x1="0" y1="1" x2="20" y2="1" stroke="currentColor" strokeDasharray={dash} />
+        </svg>
+      </span>
       {isLoading ? (
         <Skeleton className="h-4 w-20" />
       ) : (
@@ -196,16 +254,44 @@ export default function NetWorthCard() {
     BUCKET_BY_RANGE[timeRange]
   );
 
+  // Past net worth is today's total minus the change since then, so these
+  // lines agree with the "vs last month" and "vs last year" rows.
+  const { change: monthChange } = useNetWorthChange(1);
+  const { change: yearChange } = useNetWorthChange(12);
+  const references = useMemo(() => {
+    if (timeRange !== "1y") return [];
+    const lines: { key: string; dash?: string; value: number }[] = [
+      { key: "now", dash: REFERENCE_DASHES.now, value: totalBalanceEUR },
+    ];
+    if (monthChange !== undefined) {
+      lines.push({ key: "lastMonth", dash: REFERENCE_DASHES.lastMonth, value: totalBalanceEUR - monthChange });
+    }
+    if (yearChange !== undefined) {
+      lines.push({ key: "lastYear", dash: REFERENCE_DASHES.lastYear, value: totalBalanceEUR - yearChange });
+    }
+    return lines;
+  }, [timeRange, totalBalanceEUR, monthChange, yearChange]);
+
   // Walk backwards from the fund total so the series ends on it exactly.
-  const series = useMemo(() => {
+  // On 1Y only, `markers` also holds the points a month and a year back.
+  const { series, markers } = useMemo(() => {
     const points: { date: string; balance: number }[] = [];
     let running = totalBalanceEUR;
     for (let i = buckets.length - 1; i >= 0; i -= 1) {
       points[i] = { date: buckets[i].date, balance: running };
       running -= buckets[i].delta;
     }
-    return points;
-  }, [buckets, totalBalanceEUR]);
+
+    const indices: number[] = [];
+    if (timeRange === "1y") {
+      for (const [monthsBack, change] of [[1, monthChange], [12, yearChange]] as const) {
+        if (change === undefined) continue;
+        const index = pinPoint(points, sameDayEarlier(monthsBack), totalBalanceEUR - change);
+        if (index >= 0) indices.push(index);
+      }
+    }
+    return { series: points, markers: indices.map((index) => points[index]) };
+  }, [buckets, totalBalanceEUR, timeRange, monthChange, yearChange]);
 
   const xTicks = useMemo(
     () => xTicksFor(series, timeRange, isDesktop),
@@ -213,9 +299,13 @@ export default function NetWorthCard() {
   );
   const yTicks = useMemo(() => {
     if (series.length === 0) return [];
-    const balances = series.map((point) => point.balance);
-    return niceTicks(Math.min(...balances), Math.max(...balances));
-  }, [series]);
+    // The axis must reach the reference lines even outside the curve's values.
+    const values = [
+      ...series.map((point) => point.balance),
+      ...references.map((line) => line.value),
+    ];
+    return niceTicks(Math.min(...values), Math.max(...values));
+  }, [series, references]);
 
   const isLoading = fundsLoading || seriesLoading;
 
@@ -260,8 +350,8 @@ export default function NetWorthCard() {
       </p>
 
       <div className="mt-3 space-y-0.5 text-xs text-muted-foreground">
-        <ChangeRow label="vs last month" monthsBack={1} />
-        <ChangeRow label="vs last year" monthsBack={12} />
+        <ChangeRow label="vs last month" monthsBack={1} dash={REFERENCE_DASHES.lastMonth} />
+        <ChangeRow label="vs last year" monthsBack={12} dash={REFERENCE_DASHES.lastYear} />
       </div>
 
       {chartOpen && (error ? (
@@ -378,6 +468,15 @@ export default function NetWorthCard() {
                   activeDot={false}
                   isAnimationActive={false}
                 />
+                {references.map((line) => (
+                  <ReferenceLine
+                    key={line.key}
+                    y={line.value}
+                    stroke="hsl(var(--muted-foreground))"
+                    strokeDasharray={line.dash}
+                    ifOverflow="extendDomain"
+                  />
+                ))}
                 <Line
                   type="monotone"
                   dataKey="balance"
@@ -386,6 +485,16 @@ export default function NetWorthCard() {
                   dot={false}
                   activeDot={{ r: 4 }}
                 />
+                {markers.map((point) => (
+                  <ReferenceDot
+                    key={point.date}
+                    x={point.date}
+                    y={point.balance}
+                    r={3}
+                    fill="hsl(var(--foreground))"
+                    stroke="none"
+                  />
+                ))}
                 <ReferenceDot
                   x={series[series.length - 1].date}
                   y={series[series.length - 1].balance}
